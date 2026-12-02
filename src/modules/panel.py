@@ -16,7 +16,6 @@ MEMBER_BUTTON_LIMIT_MULTI = 15  # 抽選(数値行 + 複数選択 + 実行)で�
 MEMBER_BUTTON_LIMIT_DELETE = 20  # 解除系(複数選択 + 実行)でボタン表示する上限
 SELECT_OPTION_LIMIT = 25  # Discord の 1 セレクトあたりの選択肢上限
 MAX_SELECT_ROWS = 5  # Discord の 1 View あたりの行数上限
-MAX_PANELS_PER_GUILD = 2  # 1 サーバーあたりでパネルを設置できるチャンネル数
 
 
 # Discord のセレクトは 1 個 25 件までなので、収まらない分は複数セレクトに分けて並べる。
@@ -687,35 +686,17 @@ class PanelCog(commands.Cog):
     guild_ids_raw = os.getenv("GUILD_IDS", "")
     GUILD_IDS = [int(gid.strip()) for gid in guild_ids_raw.split(",") if gid]
 
-    # 1 サーバーに設置できるパネルを「各 2 チャンネル」に制限する。
-    # 上限超過は黙って弾かず、今どこで開いているかと閉じ方を返す
-    def check_panel_capacity(self, channel):
-        locations = self.panel_store.load_panels()
-        if channel.id in locations:
-            return None  # 既にこのチャンネルにあるので、貼り直しは常に許可する
-        guild_id = channel.guild.id
-        same_guild = [cid for cid, (gid, _) in locations.items() if gid == guild_id]
-        if len(same_guild) >= MAX_PANELS_PER_GUILD:
-            opened = "・".join(f"<#{cid}>" for cid in same_guild)
-            return (
-                f"このサーバーでは既に {MAX_PANELS_PER_GUILD} チャンネルでパネルを開いています"
-                f"({opened})。どちらかで `/パネル終了` を実行してから設置してください。"
-            )
-        return None
-
     @app_commands.command(name="パネル")
     @app_commands.guilds(*[discord.Object(id=guild_id) for guild_id in GUILD_IDS])
+    # パネルの設置数は制限しない。VC に入れる数は bot の空きで決まり、
+    # 読み上げ・音楽を始めるときに VoicePool が断るため、パネル側で数える必要がない
     async def show_panel(self, interaction: discord.Interaction):
-        error = self.check_panel_capacity(interaction.channel)
-        if error is not None:
-            await interaction.response.send_message(error, ephemeral=True)
-            return
         # 設置メッセージは出さず、コマンドの応答だけ ephemeral で畳んで消す
         await interaction.response.defer(ephemeral=True)
         await self.repost_panel(interaction.channel)
         await interaction.delete_original_response()
 
-    # 上限に達したときに古いパネルを閉じられる手段。設置数の管理もこれで完結する
+    # 不要になったパネルを閉じる手段
     @app_commands.command(name="パネル終了")
     @app_commands.guilds(*[discord.Object(id=guild_id) for guild_id in GUILD_IDS])
     async def close_panel(self, interaction: discord.Interaction):
