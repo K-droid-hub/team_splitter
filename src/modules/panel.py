@@ -112,6 +112,16 @@ def make_manual_embed():
         inline=False,
     )
     embed.add_field(
+        name="イベント(レギュレーションルーレット)",
+        value=(
+            "**イベント開始**: *直近のチーム分けから各チームの代表者を抽選し、ボードを出します*\n"
+            "**番号選び**: *代表者が交互に、中身の伏せられた番号を 8 つ選びます*\n"
+            "**ルーレット**: *試合ごとに 8 つから 1 つを抽選します(全 6 戦・重複あり)*\n"
+            "**レギュレーション編集**: *一覧の追加・削除・ドラフト指定ができます*"
+        ),
+        inline=False,
+    )
+    embed.add_field(
         name="メンバー設定",
         value=(
             "**観戦者登録**: *選んだメンバーを観戦者(チーム分け対象外)にします*\n"
@@ -619,6 +629,11 @@ class PanelView(discord.ui.View):
     async def random_pick(self, interaction, button):
         await self.cog.open_random_pick(interaction)
 
+    @discord.ui.button(label="イベント", style=discord.ButtonStyle.primary,
+                       custom_id="panel:event", row=0)
+    async def event(self, interaction, button):
+        await self.cog.open_event(interaction)
+
     # 宣言順がそのまま行内の並び順になる。観戦者 → 優先者で、登録と解除を対にして並べる
     @discord.ui.button(label="観戦者登録", style=discord.ButtonStyle.secondary,
                        custom_id="panel:add_viewer", row=1)
@@ -865,6 +880,17 @@ class PanelCog(commands.Cog):
         )
         message = "意気込みを設定しました。" if text else "意気込みを削除しました。"
         await interaction.response.send_message(message, ephemeral=True)
+
+    # イベント用のレギュレーションルーレットは別の Cog に任せる
+    async def open_event(self, interaction):
+        event_cog = self.bot.get_cog("EventCog")
+        if event_cog is None:
+            await interaction.response.send_message(
+                "イベント機能を読み込めていません。bot のログを確認してください。",
+                ephemeral=True,
+            )
+            return
+        await event_cog.open_menu(interaction)
 
     # 説明書は押した本人だけに見せ、チャンネルを汚さないよう ephemeral で出す
     async def open_manual(self, interaction):

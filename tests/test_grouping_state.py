@@ -129,3 +129,32 @@ def test_set_member_drops_members_who_left():
     team.set_member(left)
     assert [p.user_id for p in team.channel_members] == [1]
     assert team.memberSize == 1
+
+
+def test_split_remembers_teams_per_voice_channel():
+    # イベントの代表者抽選に使うため、チーム分けの結果を VC ごとに控えること
+    team = make_split_team()
+    members = [make_member(name, i) for i, name in enumerate("ABCD", start=1)]
+    team.split(make_ctx(members, guild_id=100, channel_id=10), teamCount=2, teamSize=0)
+    team.split(
+        make_ctx([make_member("E", 5)], guild_id=100, channel_id=20), teamCount=0, teamSize=1
+    )
+
+    teams = team.last_teams(100, 10)
+    assert len(teams) == 2
+    assert sorted(uid for t in teams for uid, _ in t) == [1, 2, 3, 4]
+    assert team.last_teams(100, 20) == [[(5, "E")]]
+    assert team.last_teams(100, 30) is None
+
+
+def test_reset_all_forgets_teams_of_that_guild():
+    team = make_split_team()
+    members = [make_member("A", 1), make_member("B", 2)]
+    ctx = make_ctx(members, guild_id=100, channel_id=10)
+    team.split(ctx, teamCount=2, teamSize=0)
+    team.split(make_ctx(members, guild_id=200, channel_id=10), teamCount=2, teamSize=0)
+
+    team.reset_all(ctx)
+
+    assert team.last_teams(100, 10) is None
+    assert team.last_teams(200, 10) is not None
