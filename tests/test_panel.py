@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import discord
 
 from src.modules.panel import (
-    MAX_PANELS_PER_GUILD,
     MEMBER_BUTTON_LIMIT_DELETE,
     MEMBER_BUTTON_LIMIT_MULTI,
     MEMBER_BUTTON_LIMIT_SINGLE,
@@ -470,51 +469,23 @@ def test_timeout_without_binding_is_silent():
     asyncio.run(scenario())
 
 
-# ---- パネルは 1 サーバーあたり 2 チャンネルまで(サーバー数は無制限) ----
+# ---- パネルの設置数は制限しない(VC の上限は VoicePool が守る) ----
 
-def test_check_panel_capacity_limits_channels_per_guild():
-    cog = make_cog()
-    cog.panel_store.set_panel(1, 101, 9001)
-    cog.panel_store.set_panel(1, 102, 9002)
-
-    error = cog.check_panel_capacity(make_channel(103, guild_id=1))
-    # どのチャンネルで開いているかを示し、閉じ方を案内すること
-    assert error is not None
-    assert "<#101>" in error and "<#102>" in error and "/パネル終了" in error
-    # 既に置いてあるチャンネルは貼り直せること
-    assert cog.check_panel_capacity(make_channel(101, guild_id=1)) is None
-    # 1 つ閉じれば空きができること
-    cog.panel_store.delete_panel(102)
-    assert cog.check_panel_capacity(make_channel(103, guild_id=1)) is None
-
-
-def test_check_panel_capacity_allows_many_guilds():
-    cog = make_cog()
-    cog.panel_store.set_panel(1, 101, 9001)
-    cog.panel_store.set_panel(2, 201, 9002)
-    cog.panel_store.set_panel(3, 301, 9003)
-
-    # サーバー数に上限はなく、3 つ目以降のサーバーでも設置できること
-    assert cog.check_panel_capacity(make_channel(401, guild_id=4)) is None
-    # 各サーバーのチャンネル上限は従来どおり効くこと
-    assert cog.check_panel_capacity(make_channel(102, guild_id=1)) is None
-
-
-def test_show_panel_refuses_over_capacity_without_posting():
+def test_show_panel_posts_regardless_of_existing_panels():
     async def scenario():
         cog = make_cog()
-        for channel_id in range(101, 101 + MAX_PANELS_PER_GUILD):
+        # 同じサーバーに既に何枚あっても設置できること
+        for channel_id in range(101, 106):
             cog.panel_store.set_panel(1, channel_id, 9000 + channel_id)
         cog.repost_panel = AsyncMock()
         interaction = Mock()
         interaction.channel = make_channel(999, guild_id=1)
-        interaction.response.send_message = AsyncMock()
+        interaction.response.defer = AsyncMock()
+        interaction.delete_original_response = AsyncMock()
 
         await cog.show_panel.callback(cog, interaction)
 
-        # パネルを貼らず、本人にだけ理由を返すこと
-        cog.repost_panel.assert_not_awaited()
-        assert interaction.response.send_message.call_args.kwargs["ephemeral"] is True
+        cog.repost_panel.assert_awaited_once_with(interaction.channel)
 
     asyncio.run(scenario())
 

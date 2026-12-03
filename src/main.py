@@ -65,6 +65,7 @@ class MyBot(commands.Bot):
             'src.modules.tts',
             'src.modules.panel',
             'src.modules.music',
+            'src.modules.event',
         ]
         for module in modules:
             try:

@@ -37,6 +37,11 @@ class SplitTeam:
         self.members_by_channel = {}
         # 直近に set_member した VC のリスト(members_by_channel の要素と同じ参照)
         self.channel_members = []
+        # 直近に set_member した VC の (guild_id, ボイスチャンネル id)
+        self.current_key = None
+        # (guild_id, ボイスチャンネル id) -> 直近のチーム分け結果 [[(user_id, 表示名), ...], ...]。
+        # イベントの代表者をチームごとに抽選するのに使う
+        self.teams_by_channel = {}
         self.memberSize = 0
         self.vc_err = '実行できません。ボイスチャンネルに入ってコマンドを実行してください。'
         # 意気込みは DB に永続化し、user_id で引き当てられるよう辞書で保持する
@@ -71,6 +76,7 @@ class SplitTeam:
             p.aspiration = self.aspirations_by_user.get((guild_id, p.user_id), "")
         self.members_by_channel[key] = members
         self.channel_members = members
+        self.current_key = key
         self.memberSize = len(members)
         return True
 
@@ -123,6 +129,7 @@ class SplitTeam:
             # 1人ずつ順番にチームに配属していく
             for i, p in enumerate(table):
                 teams[i % teamCount].append(p)
+            self.remember_teams(teams)
             results = []
             # 出力をまとめる
             for i, members in enumerate(teams):
@@ -131,6 +138,9 @@ class SplitTeam:
         elif main_factor_name == "1チームあたりの人数":
             # チーム数を計算して、チーム数分の空のリストを用意
             teamCount = math.ceil(len(table) / teamSize)
+            self.remember_teams(
+                [table[i * teamSize : (i + 1) * teamSize] for i in range(teamCount)]
+            )
             results = []
             for i in range(teamCount):
                 results.append(f"=====チーム{i + 1}=====")
@@ -160,6 +170,16 @@ class SplitTeam:
             if player.viewer and not player.rockedFlag: 
                 player.viewer = False
         return '\n'.join(results)
+
+    # チーム分けの結果を VC ごとに控える。表示名は分けた時点のもの
+    def remember_teams(self, teams):
+        self.teams_by_channel[self.current_key] = [
+            [(p.user_id, p.name) for p in team] for team in teams
+        ]
+
+    # 直近のチーム分け結果。まだ分けていなければ None
+    def last_teams(self, guild_id, voice_channel_id):
+        return self.teams_by_channel.get((guild_id, voice_channel_id))
 
     # パネルは user_id で対象を指定する(同名のメンバーがいても取り違えない)。
     # 名前指定のスラッシュコマンド用に、user_id が無ければ表示名で探す
@@ -229,10 +249,13 @@ class SplitTeam:
     def reset_all(self, ctx=None):
         if ctx is None:
             self.members_by_channel.clear()
+            self.teams_by_channel.clear()
         else:
             guild_id = ctx.guild.id
             for key in [k for k in self.members_by_channel if k[0] == guild_id]:
                 del self.members_by_channel[key]
+            for key in [k for k in self.teams_by_channel if k[0] == guild_id]:
+                del self.teams_by_channel[key]
         self.channel_members = []
         self.memberSize = 0
         self.memberSize = 0

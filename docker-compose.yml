@@ -21,6 +21,8 @@ services:
       - ASPIRATION_DB_PATH=/app/data/aspirations.db
       # 設置済みパネルの位置の DB ファイル置き場（同じ named volume 上）
       - PANEL_DB_PATH=/app/data/panels.db
+      # イベントのレギュレーション一覧と進行状況の DB ファイル置き場（同じ named volume 上）
+      - EVENT_DB_PATH=/app/data/event.db
 
     # 読み上げ声設定 DB を永続化する。リビルドしても設定が消えないようにする
     volumes:
