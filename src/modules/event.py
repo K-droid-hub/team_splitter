@@ -13,10 +13,18 @@ from src.event_roulette import (
     new_event,
 )
 from src.event_store import EventStore
+from src.pokemons import get_pokemon_data
+from src.regulation_pokemon import (
+    describe_pokemon_rule,
+    format_pokemon_names,
+    parse_pokemon_names,
+    pokemon_groups,
+)
 
 SPIN_FRAMES = 4  # ルーレットの演出でメッセージを書き換える回数
 SPIN_INTERVAL = 0.8  # 書き換えの間隔(秒)。Discord の編集レート制限(5 回 / 5 秒)に収める
 NUMBERS_PER_ROW = 5
+EMBED_FIELD_LIMIT = 1024  # Discord の埋め込みフィールド 1 つあたりの文字数上限
 
 
 # ---- ボードの表示 ----
@@ -68,7 +76,21 @@ def describe_roulette(state):
     return "\n".join(lines) or "まだありません"
 
 
-def make_board_embed(state, highlight=None):
+# 使えるポケモンの一覧を 1 フィールドに収める。溢れたら末尾を省いて件数を添える
+def join_within_limit(names):
+    text = "、".join(names)
+    if len(text) <= EMBED_FIELD_LIMIT:
+        return text or "該当なし"
+    shown = []
+    for index, name in enumerate(names):
+        rest = f"…ほか {len(names) - index} 体"
+        if len("、".join(shown + [name])) + len(rest) > EMBED_FIELD_LIMIT:
+            return "、".join(shown) + rest
+        shown.append(name)
+    return "、".join(shown)
+
+
+def make_board_embed(state, highlight=None, groups=()):
     embed = discord.Embed(
         title="🎲 レギュレーションルーレット",
         description=describe_rules(),
@@ -88,6 +110,12 @@ def make_board_embed(state, highlight=None):
             value=f"# {regulation.name}\n{regulation.pick_style}・マップ {MAP_NAME}",
             inline=False,
         )
+        for label, names in groups:
+            embed.add_field(
+                name=f"🧩 {label}({len(names)} 体)",
+                value=join_within_limit(names),
+                inline=False,
+            )
     embed.add_field(name="進行", value=describe_status(state), inline=False)
     embed.add_field(
         name=f"ルーレットの中身({len(state.picked)}/{state.pick_target})",
@@ -195,10 +223,13 @@ class EventMenuView(discord.ui.View):
 
 
 def make_regulation_embed(regulations):
-    lines = [
-        f"{i}. {r.name}{'【ドラフト】' if r.draft else ''}"
-        for i, r in enumerate(regulations, start=1)
-    ]
+    lines = []
+    for i, r in enumerate(regulations, start=1):
+        line = f"{i}. {r.name}{'【ドラフト】' if r.draft else ''}"
+        rule = describe_pokemon_rule(r)
+        if rule:
+            line += f"({rule})"
+        lines.append(line)
     embed = discord.Embed(
         title="📝 レギュレーション一覧",
         description="\n".join(lines) or "1 つもありません。「追加」から登録してください。",
@@ -243,6 +274,27 @@ class RegulationAddModal(discord.ui.Modal, title="レギュレーションを追
         await self.cog.add_regulation(interaction, self.name_input.value)
 
 
+class PokemonListModal(discord.ui.Modal, title="使えるポケモンを指定"):
+    def __init__(self, cog, index, name, current):
+        super().__init__()
+        self.cog = cog
+        self.index = index
+        self.regulation_name = name
+        self.names_input = discord.ui.TextInput(
+            label="ポケモン名(「、」区切り。空にすると指定なし)",
+            style=discord.TextStyle.paragraph,
+            default=current,
+            required=False,
+            max_length=2000,
+        )
+        self.add_item(self.names_input)
+
+    async def on_submit(self, interaction):
+        await self.cog.set_regulation_pokemon(
+            interaction, self.index, self.regulation_name, self.names_input.value
+        )
+
+
 class RegulationEditView(discord.ui.View):
     def __init__(self, cog, regulations):
         super().__init__(timeout=300)
@@ -269,7 +321,11 @@ class RegulationEditView(discord.ui.View):
     async def delete(self, interaction, button):
         await self.cog.edit_regulation(interaction, self, "delete")
 
-    @discord.ui.button(label="初期の案に戻す", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="ポケモン指定", style=discord.ButtonStyle.primary, row=1)
+    async def pokemon(self, interaction, button):
+        await self.cog.open_pokemon_editor(interaction, self)
+
+    @discord.ui.button(label="初期の案に戻す", style=discord.ButtonStyle.secondary, row=2)
     async def reset(self, interaction, button):
         await self.cog.edit_regulation(interaction, self, "reset")
 
@@ -395,6 +451,8 @@ class EventCog(commands.Cog):
                 await interaction.response.send_message(str(e), ephemeral=True)
                 return
             await interaction.response.defer()
+            # 使えるポケモンの一覧は初回だけ取得に時間がかかるので、演出と並行して読む
+            pokemon_task = asyncio.create_task(get_pokemon_data())
             # ボードを最下部へ置き直し、その上でルーレットを回して見せる
             try:
                 await interaction.message.delete()
@@ -412,8 +470,10 @@ class EventCog(commands.Cog):
             await asyncio.sleep(SPIN_INTERVAL)
             await message.edit(embed=make_spinning_embed(state, self.rng.choice(names)))
         await asyncio.sleep(SPIN_INTERVAL)
+        groups = pokemon_groups(state.regulation(number), await pokemon_task)
         await message.edit(
-            embed=make_board_embed(state, highlight=number), view=BoardView(self, state)
+            embed=make_board_embed(state, highlight=number, groups=groups),
+            view=BoardView(self, state),
         )
 
     # ---- レギュレーション編集 ----
@@ -437,6 +497,36 @@ class EventCog(commands.Cog):
         await interaction.response.edit_message(
             content=f"「{' '.join(name.split())}」を追加しました。", embed=embed, view=view
         )
+
+    async def open_pokemon_editor(self, interaction, view):
+        target = view.selected_regulation()
+        if target is None:
+            await interaction.response.send_message(
+                "先に上のメニューで項目を選んでください。", ephemeral=True
+            )
+            return
+        index, name = target
+        current = format_pokemon_names(view.regulations[index].pokemon or [])
+        await interaction.response.send_modal(PokemonListModal(self, index, name, current))
+
+    async def set_regulation_pokemon(self, interaction, index, name, text):
+        guild_id = interaction.guild_id
+        # 初回はポケモン一覧の取得に時間がかかり得るので、3 秒制限の前に応答を保留する
+        await interaction.response.defer()
+        try:
+            # 新しく参戦したポケモンも英語名なら受け付けられるよう、取得済みの一覧も渡す
+            known = [p.name for p in await get_pokemon_data()]
+            pokemon = parse_pokemon_names(text, known)
+            self.store.set_pokemon(guild_id, index, name, pokemon)
+        except EventError as e:
+            await interaction.followup.send(str(e), ephemeral=True)
+            return
+        if pokemon:
+            content = f"「{name}」で使えるポケモンを {len(pokemon)} 体にしました。"
+        else:
+            content = f"「{name}」のポケモン指定を外しました。"
+        embed, new_view = self.regulation_message(guild_id)
+        await interaction.edit_original_response(content=content, embed=embed, view=new_view)
 
     async def edit_regulation(self, interaction, view, action):
         guild_id = interaction.guild_id

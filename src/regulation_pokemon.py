@@ -1,0 +1,92 @@
+"""レギュレーションごとに、使えるポケモンを割り出す。
+
+- 一覧を手で指定したレギュレーション(ピンク縛りなど)は、その一覧をそのまま使う
+- 指定が無ければ、名前で決まるロールの条件(メガ縛り・サポ4編成・2タンク3メイジ)で絞る
+- どちらも無いもの(技・持ち物・ビルドの縛り)は、ポケモンの制限なしとして何も出さない
+"""
+
+import re
+
+from src.event_roulette import EventError
+from src.pokemons import FALLBACK_POKEMONS, POKEMON_NAMES_JA, to_japanese_name
+
+# 見た目がピンクのポケモンの初期案。Discord の「ポケモン指定」で直せる
+DEFAULT_POKEMON_LISTS = {
+    "ピンク縛り": [
+        "Blissey",
+        "Sylveon",
+        "Wigglytuff",
+        "Mew",
+        "Clefable",
+        "Slowbro",
+        "Tinkaton",
+        "Mr. Mime",
+    ],
+}
+
+# (表示の見出し, 条件) の並び。チームの編成を表すものは見出しに体数も書く
+ROLE_RULES = {
+    "メガ縛り": [
+        ("メガシンカ", lambda p: p.name.startswith("Mega ")),
+    ],
+    "サポ4編成": [
+        ("サポート型(4体)", lambda p: p.role == "Supporter"),
+    ],
+    "2タンク3メイジ": [
+        ("タンク = ディフェンス型(2体)", lambda p: p.role == "Defender"),
+        (
+            "メイジ = 特殊のアタック型(3体)",
+            lambda p: p.role == "Attacker" and p.damage_type == "Special",
+        ),
+    ],
+}
+
+# 名前の区切りとして受け付ける文字。スマホで打ちやすいよう、読点・カンマ・空白・中黒・改行を許す
+SEPARATORS = re.compile(r"[、,，・/\s]+")
+
+
+# [(見出し, [日本語名, ...]), ...] を返す。ポケモンの制限が無いレギュレーションは空
+def pokemon_groups(regulation, pokemons):
+    if regulation.pokemon:
+        return [("使えるポケモン", [to_japanese_name(n) for n in regulation.pokemon])]
+    rules = ROLE_RULES.get(regulation.name)
+    if not rules:
+        return []
+    return [
+        (label, [p.japanese_name for p in pokemons if condition(p)])
+        for label, condition in rules
+    ]
+
+
+# 編集画面に出す短い説明
+def describe_pokemon_rule(regulation):
+    if regulation.pokemon:
+        return f"ポケモン {len(regulation.pokemon)} 体を指定"
+    if regulation.name in ROLE_RULES:
+        return "ポケモンはロールで自動"
+    return None
+
+
+def format_pokemon_names(names):
+    return "、".join(to_japanese_name(n) for n in names)
+
+
+# 入力された名前(日本語でも英語でも可)を unite-db の英語名に直す。
+# 知らない名前があれば、どれかを示して断る
+def parse_pokemon_names(text, extra_names=()):
+    by_japanese = {ja: en for en, ja in POKEMON_NAMES_JA.items()}
+    known = list(POKEMON_NAMES_JA) + list(FALLBACK_POKEMONS) + list(extra_names)
+    by_english = {en.lower(): en for en in known}
+    result = []
+    unknown = []
+    for token in SEPARATORS.split(text.strip()):
+        if not token:
+            continue
+        name = by_japanese.get(token) or by_english.get(token.lower())
+        if name is None:
+            unknown.append(token)
+        elif name not in result:
+            result.append(name)
+    if unknown:
+        raise EventError(f"次のポケモンが見つかりません: {'、'.join(unknown)}")
+    return result

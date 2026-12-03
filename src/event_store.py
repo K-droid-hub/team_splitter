@@ -2,6 +2,7 @@ import json
 import os
 import sqlite3
 
+from src.regulation_pokemon import DEFAULT_POKEMON_LISTS
 from src.event_roulette import (
     DEFAULT_REGULATIONS,
     MAX_REGULATION_NAME,
@@ -10,6 +11,10 @@ from src.event_roulette import (
     EventState,
     Regulation,
 )
+
+def dump_pokemon(pokemon):
+    return json.dumps(pokemon) if pokemon else None
+
 
 # DB ファイルの既定パス。WORKDIR /app 前提で volume マウント先に載る相対パス
 DEFAULT_DB_PATH = "data/event.db"
@@ -44,8 +49,10 @@ class EventStore:
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "guild_id INTEGER NOT NULL, "
             "name TEXT NOT NULL, "
-            "draft INTEGER NOT NULL DEFAULT 0)"
+            "draft INTEGER NOT NULL DEFAULT 0, "
+            "pokemon TEXT)"
         )
+        self._migrate_pokemon_column()
         # 進行中のイベントは、ボードを置いたテキストチャンネルに 1 つ
         self.connection.execute(
             "CREATE TABLE IF NOT EXISTS events ("
@@ -55,6 +62,18 @@ class EventStore:
             "state TEXT NOT NULL)"
         )
         self.connection.commit()
+
+    # ポケモン指定の列が無い DB(この列を足す前に作ったもの)に列を足し、初期案の一覧も入れる
+    def _migrate_pokemon_column(self):
+        columns = [row[1] for row in self.connection.execute("PRAGMA table_info(regulations)")]
+        if "pokemon" in columns:
+            return
+        self.connection.execute("ALTER TABLE regulations ADD COLUMN pokemon TEXT")
+        for name, pokemon in DEFAULT_POKEMON_LISTS.items():
+            self.connection.execute(
+                "UPDATE regulations SET pokemon = ? WHERE name = ?",
+                (json.dumps(pokemon), name),
+            )
 
     # ---- レギュレーション一覧 ----
 
@@ -68,20 +87,26 @@ class EventStore:
             "INSERT INTO regulation_guilds (guild_id) VALUES (?)", (guild_id,)
         )
         self.connection.executemany(
-            "INSERT INTO regulations (guild_id, name, draft) VALUES (?, ?, 0)",
-            [(guild_id, name) for name in DEFAULT_REGULATIONS],
+            "INSERT INTO regulations (guild_id, name, draft, pokemon) VALUES (?, ?, 0, ?)",
+            [
+                (guild_id, name, dump_pokemon(DEFAULT_POKEMON_LISTS.get(name)))
+                for name in DEFAULT_REGULATIONS
+            ],
         )
         self.connection.commit()
 
     def _rows(self, guild_id):
         self._seed_if_new(guild_id)
         return self.connection.execute(
-            "SELECT id, name, draft FROM regulations WHERE guild_id = ? ORDER BY id",
+            "SELECT id, name, draft, pokemon FROM regulations WHERE guild_id = ? ORDER BY id",
             (guild_id,),
         ).fetchall()
 
     def load_regulations(self, guild_id):
-        return [Regulation(name, bool(draft)) for _, name, draft in self._rows(guild_id)]
+        return [
+            Regulation(name, bool(draft), json.loads(pokemon) if pokemon else None)
+            for _, name, draft, pokemon in self._rows(guild_id)
+        ]
 
     def add_regulation(self, guild_id, name):
         name = " ".join(name.split())
@@ -116,6 +141,14 @@ class EventStore:
         row_id = self._row_id(guild_id, index, name)
         self.connection.execute(
             "UPDATE regulations SET draft = 1 - draft WHERE id = ?", (row_id,)
+        )
+        self.connection.commit()
+
+    # 使えるポケモンを英語名の並びで指定する。空なら指定を外す
+    def set_pokemon(self, guild_id, index, name, pokemon):
+        row_id = self._row_id(guild_id, index, name)
+        self.connection.execute(
+            "UPDATE regulations SET pokemon = ? WHERE id = ?", (dump_pokemon(pokemon), row_id)
         )
         self.connection.commit()
 

@@ -38,6 +38,8 @@ class EventError(Exception):
 class Regulation:
     name: str
     draft: bool = False
+    # 使えるポケモンを手で指定したときの英語名の並び。None ならロールの条件か制限なし
+    pokemon: list = None
 
     @property
     def pick_style(self):
@@ -142,6 +144,6 @@ def new_event(teams, present_user_ids, regulations, rng=random):
     if not regulations:
         raise EventError("レギュレーションが 1 つもありません。先に追加してください。")
     representatives = choose_representatives(teams, present_user_ids, rng)
-    shuffled = [Regulation(r.name, r.draft) for r in regulations]
+    shuffled = [dataclasses.replace(r) for r in regulations]
     rng.shuffle(shuffled)
     return EventState(representatives=representatives, regulations=shuffled)
