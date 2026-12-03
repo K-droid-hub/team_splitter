@@ -1,7 +1,10 @@
+import sqlite3
+
 import pytest
 
 from src.event_roulette import DEFAULT_REGULATIONS, MAX_REGULATIONS, EventError, new_event
 from src.event_store import EventStore
+from src.regulation_pokemon import DEFAULT_POKEMON_LISTS
 
 
 def make_store():
@@ -88,3 +91,43 @@ def test_event_round_trip():
     assert store.load_event(100)[0] == 556
     store.delete_event(100)
     assert store.load_event(100) is None
+
+
+def test_pink_is_seeded_with_pokemon_list():
+    store = make_store()
+    by_name = {r.name: r for r in store.load_regulations(1)}
+    assert by_name["ピンク縛り"].pokemon == DEFAULT_POKEMON_LISTS["ピンク縛り"]
+    assert by_name["メガ縛り"].pokemon is None
+
+
+def test_set_pokemon_and_clear():
+    store = make_store()
+    index = DEFAULT_REGULATIONS.index("ピンク縛り")
+    store.set_pokemon(1, index, "ピンク縛り", ["Mew"])
+    assert store.load_regulations(1)[index].pokemon == ["Mew"]
+    store.set_pokemon(1, index, "ピンク縛り", [])
+    assert store.load_regulations(1)[index].pokemon is None
+    store.reset_regulations(1)
+    assert store.load_regulations(1)[index].pokemon == DEFAULT_POKEMON_LISTS["ピンク縛り"]
+
+
+def test_old_database_gets_pokemon_column(tmp_path):
+    # ポケモン指定の列を足す前に作った DB でも、列を足して初期案の一覧を入れること
+    path = str(tmp_path / "event.db")
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE regulation_guilds (guild_id INTEGER PRIMARY KEY)")
+    connection.execute(
+        "CREATE TABLE regulations (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "guild_id INTEGER NOT NULL, name TEXT NOT NULL, draft INTEGER NOT NULL DEFAULT 0)"
+    )
+    connection.execute("INSERT INTO regulation_guilds VALUES (1)")
+    connection.execute("INSERT INTO regulations (guild_id, name) VALUES (1, 'ピンク縛り')")
+    connection.execute("INSERT INTO regulations (guild_id, name) VALUES (1, 'メガ縛り')")
+    connection.commit()
+    connection.close()
+
+    regulations = EventStore(db_path=path).load_regulations(1)
+    assert regulations[0].pokemon == DEFAULT_POKEMON_LISTS["ピンク縛り"]
+    assert regulations[1].pokemon is None
+    # 2 回目の起動で二重に足そうとしないこと
+    assert EventStore(db_path=path).load_regulations(1) == regulations

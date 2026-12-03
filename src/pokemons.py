@@ -1,3 +1,4 @@
+import dataclasses
 import random
 import ssl
 
@@ -10,34 +11,115 @@ POKEMON_JSON_URL = "https://unite-db.com/pokemon.json"
 # 取得タイムアウト (秒)。約 3MB あるので短すぎると初回取得に失敗する
 FETCH_TIMEOUT_SECONDS = 20
 
-# ライブ取得に失敗したときのフォールバック。unite-db.com の display_name スナップショット
-FALLBACK_POKEMONS = [
-    'Absol', 'Aegislash', 'Alcremie', 'Armarouge',
-    'Articuno', 'Azumarill', 'Blastoise', 'Blaziken',
-    'Blissey', 'Buzzwole', 'Ceruledge', 'Chandelure',
-    'Charizard', 'Mega Charizard X', 'Mega Charizard Y', 'Cinderace',
-    'Clefable', 'Comfey', 'Cramorant', 'Crustle',
-    'Darkrai', 'Decidueye', 'Delphox', 'Dhelmise',
-    'Dodrio', 'Dragapult', 'Dragonite', 'Duraludon',
-    'Eldegoss', 'Empoleon', 'Espeon', 'Falinks',
-    'Feraligatr', 'Garchomp', 'Gardevoir', 'Gengar',
-    'Glaceon', 'Goodra', 'Greedent', 'Greninja',
-    'Gyarados', 'Mega Gyarados', 'Ho-Oh', 'Hoopa',
-    'Inteleon', 'Lapras', 'Latias', 'Latios',
-    'Leafeon', 'Lucario', 'Mega Lucario', 'Machamp',
-    'Mamoswine', 'Meganium', 'Meowscarada', 'Meowth',
-    'Metagross', 'Mew', 'Mega Mewtwo X', 'Mega Mewtwo Y',
-    'Mimikyu', 'Miraidon', 'Moltres', 'Mr. Mime',
-    'Ninetales', 'Palkia', 'Pawmot', 'Pikachu',
-    'Psyduck', 'Quaquaval', 'Raichu', 'Rapidash',
-    'Sableye', 'Scizor', 'Scyther', "Sirfetch'd",
-    'Skeledirge', 'Slowbro', 'Snorlax', 'Suicune',
-    'Sylveon', 'Talonflame', 'Tinkaton', 'Trevenant',
-    'Tsareena', 'Typhlosion', 'Tyranitar', 'Umbreon',
-    'Urshifu', 'Vaporeon', 'Venusaur', 'Wigglytuff',
-    'Yveltal', 'Zacian', 'Zapdos', 'Zeraora',
-    'Zoroark',
+# ライブ取得に失敗したときのフォールバック。unite-db.com のスナップショット(2026-12-03)。
+# (display_name, ロール, ダメージの種類)。ロールはイベントのレギュレーションで使う
+FALLBACK_POKEMON_DATA = [
+    ('Absol', 'Speedster', 'Physical'),
+    ('Aegislash', 'All-Rounder', 'Physical'),
+    ('Alcremie', 'Supporter', 'Special'),
+    ('Armarouge', 'Attacker', 'Special'),
+    ('Articuno', 'Defender', 'Special'),
+    ('Azumarill', 'All-Rounder', 'Physical'),
+    ('Blastoise', 'Defender', 'Special'),
+    ('Blaziken', 'All-Rounder', 'Physical'),
+    ('Blissey', 'Supporter', 'Special'),
+    ('Buzzwole', 'All-Rounder', 'Physical'),
+    ('Ceruledge', 'All-Rounder', 'Physical'),
+    ('Chandelure', 'Attacker', 'Special'),
+    ('Charizard', 'All-Rounder', 'Physical'),
+    ('Mega Charizard X', 'All-Rounder', 'Physical'),
+    ('Mega Charizard Y', 'All-Rounder', 'Physical'),
+    ('Cinderace', 'Attacker', 'Physical'),
+    ('Clefable', 'Supporter', 'Special'),
+    ('Comfey', 'Supporter', 'Special'),
+    ('Cramorant', 'Attacker', 'Special'),
+    ('Crustle', 'Defender', 'Physical'),
+    ('Darkrai', 'Speedster', 'Special'),
+    ('Decidueye', 'Attacker', 'Physical'),
+    ('Delphox', 'Attacker', 'Special'),
+    ('Dhelmise', 'All-Rounder', 'Physical'),
+    ('Dodrio', 'Speedster', 'Physical'),
+    ('Dragapult', 'Attacker', 'Physical'),
+    ('Dragonite', 'All-Rounder', 'Physical'),
+    ('Duraludon', 'Attacker', 'Physical'),
+    ('Eldegoss', 'Supporter', 'Special'),
+    ('Empoleon', 'All-Rounder', 'Special'),
+    ('Espeon', 'Attacker', 'Special'),
+    ('Falinks', 'All-Rounder', 'Physical'),
+    ('Feraligatr', 'All-Rounder', 'Physical'),
+    ('Flareon', 'All-Rounder', 'Physical'),
+    ('Garchomp', 'All-Rounder', 'Physical'),
+    ('Gardevoir', 'Attacker', 'Special'),
+    ('Gengar', 'Speedster', 'Special'),
+    ('Glaceon', 'Attacker', 'Special'),
+    ('Goodra', 'Defender', 'Special'),
+    ('Greedent', 'Defender', 'Physical'),
+    ('Greninja', 'Attacker', 'Physical'),
+    ('Gyarados', 'All-Rounder', 'Physical'),
+    ('Mega Gyarados', 'All-Rounder', 'Physical'),
+    ('Ho-Oh', 'Defender', 'Physical'),
+    ('Hoopa', 'Supporter', 'Special'),
+    ('Inteleon', 'Attacker', 'Special'),
+    ('Jolteon', 'Speedster', 'Special'),
+    ('Lapras', 'Defender', 'Special'),
+    ('Latias', 'Supporter', 'Special'),
+    ('Latios', 'Attacker', 'Special'),
+    ('Leafeon', 'Speedster', 'Physical'),
+    ('Lucario', 'All-Rounder', 'Physical'),
+    ('Mega Lucario', 'All-Rounder', 'Physical'),
+    ('Machamp', 'All-Rounder', 'Physical'),
+    ('Mamoswine', 'Defender', 'Physical'),
+    ('Meganium', 'Supporter', 'Special'),
+    ('Meowscarada', 'Speedster', 'Physical'),
+    ('Meowth', 'Speedster', 'Physical'),
+    ('Metagross', 'All-Rounder', 'Physical'),
+    ('Mew', 'Attacker', 'Special'),
+    ('Mega Mewtwo X', 'All-Rounder', 'Physical'),
+    ('Mega Mewtwo Y', 'Attacker', 'Special'),
+    ('Mimikyu', 'All-Rounder', 'Physical'),
+    ('Miraidon', 'Attacker', 'Special'),
+    ('Moltres', 'All-Rounder', 'Special'),
+    ('Morpeko', 'Speedster', 'Physical'),
+    ('Mr. Mime', 'Supporter', 'Special'),
+    ('Ninetales', 'Attacker', 'Special'),
+    ('Palkia', 'All-Rounder', 'Special'),
+    ('Pawmot', 'All-Rounder', 'Physical'),
+    ('Pikachu', 'Attacker', 'Special'),
+    ('Psyduck', 'Supporter', 'Special'),
+    ('Quaquaval', 'All-Rounder', 'Physical'),
+    ('Raichu', 'Attacker', 'Special'),
+    ('Rapidash', 'Speedster', 'Special'),
+    ('Reshiram', 'Attacker', 'Special'),
+    ('Sableye', 'Supporter', 'Physical'),
+    ('Scizor', 'All-Rounder', 'Physical'),
+    ('Scyther', 'All-Rounder', 'Physical'),
+    ("Sirfetch'd", 'All-Rounder', 'Physical'),
+    ('Skeledirge', 'Attacker', 'Special'),
+    ('Slowbro', 'Defender', 'Special'),
+    ('Snorlax', 'Defender', 'Physical'),
+    ('Solgaleo', 'All-Rounder', 'Physical'),
+    ('Suicune', 'All-Rounder', 'Special'),
+    ('Sylveon', 'Attacker', 'Special'),
+    ('Talonflame', 'Speedster', 'Physical'),
+    ('Tinkaton', 'All-Rounder', 'Physical'),
+    ('Toxtricity', 'Attacker', 'Special'),
+    ('Trevenant', 'Defender', 'Physical'),
+    ('Tsareena', 'All-Rounder', 'Physical'),
+    ('Typhlosion', 'Attacker', 'Special'),
+    ('Tyranitar', 'All-Rounder', 'Physical'),
+    ('Umbreon', 'Defender', 'Physical'),
+    ('Urshifu', 'All-Rounder', 'Physical'),
+    ('Vaporeon', 'Defender', 'Special'),
+    ('Venusaur', 'Attacker', 'Special'),
+    ('Wigglytuff', 'Supporter', 'Special'),
+    ('Yveltal', 'Attacker', 'Special'),
+    ('Zacian', 'All-Rounder', 'Physical'),
+    ('Zapdos', 'Attacker', 'Special'),
+    ('Zeraora', 'Speedster', 'Physical'),
+    ('Zoroark', 'Speedster', 'Physical'),
 ]
+
+FALLBACK_POKEMONS = [name for name, _, _ in FALLBACK_POKEMON_DATA]
 
 # 英語 display_name -> 日本語名。unite-db は日本語を持たないため対応表を静的に持つ。
 # Ninetales・Rapidash はユナイトでは地域フォルム(アローラ・ガラル)なので実機名に合わせる
@@ -139,24 +221,54 @@ POKEMON_NAMES_JA = {
     'Zapdos': 'サンダー',
     'Zeraora': 'ゼラオラ',
     'Zoroark': 'ゾロアーク',
+    'Flareon': 'ブースター',
+    'Jolteon': 'サンダース',
+    'Morpeko': 'モルペコ',
+    'Reshiram': 'レシラム',
+    'Solgaleo': 'ソルガレオ',
+    'Toxtricity': 'ストリンダー',
 }
 
 # 一度取得したリストはプロセス存続中キャッシュする。再起動で再取得
 _cached_names = None
+_cached_data = None
 
 
-async def fetch_pokemons():
-    # ライブ JSON を取得し display_name のリストを返す。失敗は握りつぶさず送出する
+@dataclasses.dataclass(frozen=True)
+class PokemonInfo:
+    name: str  # unite-db の display_name(英語)
+    role: str  # Attacker / All-Rounder / Speedster / Defender / Supporter
+    damage_type: str  # Physical / Special
+
+    @property
+    def japanese_name(self):
+        return to_japanese_name(self.name)
+
+
+async def fetch_pokemon_data():
+    # ライブ JSON を取得し PokemonInfo のリストを返す。失敗は握りつぶさず送出する
     ssl_context = ssl.create_default_context(cafile=certifi.where())
     timeout = aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SECONDS)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async with session.get(POKEMON_JSON_URL, ssl=ssl_context) as response:
             response.raise_for_status()
             data = await response.json()
-    names = [pokemon["display_name"] for pokemon in data]
-    if not names:
+    infos = [
+        PokemonInfo(
+            pokemon["display_name"],
+            pokemon.get("tags", {}).get("role", ""),
+            pokemon.get("damage_type", ""),
+        )
+        for pokemon in data
+    ]
+    if not infos:
         raise ValueError("ポケモンリストが空です")
-    return names
+    return infos
+
+
+async def fetch_pokemons():
+    # ランダムピック用。display_name のリストを返す
+    return [info.name for info in await fetch_pokemon_data()]
 
 
 async def get_pokemons():
@@ -171,6 +283,19 @@ async def get_pokemons():
         print(f"⚠️ ポケモンリストのライブ取得に失敗: {e}")
         _cached_names = list(FALLBACK_POKEMONS)
     return _cached_names
+
+
+async def get_pokemon_data():
+    # ロール付きのリスト。get_pokemons と同じく、失敗時はスナップショットで続ける
+    global _cached_data
+    if _cached_data is not None:
+        return _cached_data
+    try:
+        _cached_data = await fetch_pokemon_data()
+    except Exception as e:
+        print(f"⚠️ ポケモンデータのライブ取得に失敗: {e}")
+        _cached_data = [PokemonInfo(*row) for row in FALLBACK_POKEMON_DATA]
+    return _cached_data
 
 
 def pick_pokemons(names, count):

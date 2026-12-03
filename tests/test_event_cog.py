@@ -2,7 +2,8 @@ import asyncio
 from unittest.mock import AsyncMock, Mock
 
 import src.modules.event as event_module
-from src.event_roulette import TOTAL_MATCHES, new_event
+from src.event_roulette import TOTAL_MATCHES, Regulation, new_event
+from src.pokemons import FALLBACK_POKEMON_DATA, PokemonInfo
 from src.event_store import EventStore
 from src.modules.event import BoardView, EventCog
 
@@ -12,6 +13,10 @@ TEAMS = [[(1, "アリス"), (2, "ボブ")], [(3, "キャロル"), (4, "デイブ
 def make_cog():
     bot = Mock()
     return EventCog(bot, store=EventStore(db_path=":memory:"))
+
+
+async def fallback_pokemon_data():
+    return [PokemonInfo(*row) for row in FALLBACK_POKEMON_DATA]
 
 
 def make_interaction(user_id, channel_id=100, guild_id=1, message_id=555):
@@ -137,6 +142,7 @@ def test_stale_board_is_rejected():
 def test_spin_reposts_board_and_records_result(monkeypatch):
     async def scenario():
         monkeypatch.setattr(event_module, "SPIN_INTERVAL", 0)
+        monkeypatch.setattr(event_module, "get_pokemon_data", fallback_pokemon_data)
         cog = make_cog()
         state = start(cog)
         while state.phase == "pick":
@@ -172,5 +178,58 @@ def test_spin_after_all_matches_is_refused():
         interaction = make_interaction(1)
         await cog.handle_spin(interaction)
         assert interaction.response.send_message.call_args.kwargs["ephemeral"] is True
+
+    asyncio.run(scenario())
+
+
+def test_spin_result_shows_usable_pokemon(monkeypatch):
+    async def scenario():
+        monkeypatch.setattr(event_module, "SPIN_INTERVAL", 0)
+        monkeypatch.setattr(event_module, "get_pokemon_data", fallback_pokemon_data)
+        cog = make_cog()
+        state = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("2タンク3メイジ")])
+        state.pick(state.current_picker().user_id, 1)
+        cog.store.save_event(1, 100, 555, state)
+
+        interaction = make_interaction(1)
+        spinning = Mock(id=888)
+        spinning.edit = AsyncMock()
+        interaction.channel.send = AsyncMock(return_value=spinning)
+        await cog.handle_spin(interaction)
+
+        embed = spinning.edit.call_args.kwargs["embed"]
+        fields = {f.name: f.value for f in embed.fields}
+        tank = next(v for k, v in fields.items() if "ディフェンス型" in k)
+        mage = next(v for k, v in fields.items() if "特殊のアタック型" in k)
+        assert "カビゴン" in tank and "ピカチュウ" in mage
+
+    asyncio.run(scenario())
+
+
+def test_join_within_limit_truncates_with_count():
+    names = [f"ポケモン{i:03d}" for i in range(200)]
+    text = event_module.join_within_limit(names)
+    assert len(text) <= event_module.EMBED_FIELD_LIMIT
+    assert text.endswith("体")
+    assert event_module.join_within_limit([]) == "該当なし"
+
+
+def test_set_regulation_pokemon_saves_and_refreshes(monkeypatch):
+    async def scenario():
+        monkeypatch.setattr(event_module, "get_pokemon_data", fallback_pokemon_data)
+        cog = make_cog()
+        interaction = make_interaction(1)
+        interaction.edit_original_response = AsyncMock()
+        interaction.followup.send = AsyncMock()
+        index = 8  # ピンク縛り
+        await cog.set_regulation_pokemon(interaction, index, "ピンク縛り", "ハピナス、ミュウ")
+        assert cog.store.load_regulations(1)[index].pokemon == ["Blissey", "Mew"]
+        interaction.edit_original_response.assert_awaited_once()
+
+        bad = make_interaction(1)
+        bad.followup.send = AsyncMock()
+        await cog.set_regulation_pokemon(bad, index, "ピンク縛り", "ナゾノクサ")
+        assert bad.followup.send.call_args.kwargs["ephemeral"] is True
+        assert cog.store.load_regulations(1)[index].pokemon == ["Blissey", "Mew"]
 
     asyncio.run(scenario())
