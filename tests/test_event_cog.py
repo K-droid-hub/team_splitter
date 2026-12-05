@@ -275,14 +275,14 @@ def test_editor_fits_discord_rows():
     asyncio.run(scenario())
 
 
-def test_board_always_shows_navi():
+def test_board_shows_navi_only_with_note():
     async def scenario():
         state = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("3速度縛り")])
         state.pick(state.current_picker().user_id, 1)
         state.spin()
         fields = {f.name: f.value for f in event_module.make_board_embed(state, highlight=1).fields}
-        assert "説明はまだありません" in fields["🧭 ナビ"]
-        assert "ポケモンの制限はありません" in fields["🧭 ナビ"]
+        # 説明が無いルールにはナビを出さない
+        assert "🧭 ナビ" not in fields
 
         noted = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("サポ4編成", note="4 人サポ")])
         noted.pick(noted.current_picker().user_id, 1)

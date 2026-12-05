@@ -195,20 +195,20 @@ def test_defaults_have_notes_and_set_note():
     store = make_store()
     by_name = {r.name: r for r in store.load_regulations(1)}
     assert by_name["絶対アカン技縛り"].note == DEFAULT_NOTES["絶対アカン技縛り"]
-    assert by_name["3速度縛り"].note == ""
-    index = DEFAULT_REGULATIONS.index("3速度縛り")
-    store.set_note(1, index, "3速度縛り", "  1 行目   です \n\n 2 行目 ")
+    assert by_name["3速度縛り"].note == by_name["移動速度アップ持ち物縛り"].note
+    assert by_name["メガ縛り"].note == ""
+    index = DEFAULT_REGULATIONS.index("メガ縛り")
+    store.set_note(1, index, "メガ縛り", "  1 行目   です \n\n 2 行目 ")
     assert store.load_regulations(1)[index].note == "1 行目 です\n\n2 行目"
-    store.set_note(1, index, "3速度縛り", "   ")
+    store.set_note(1, index, "メガ縛り", "   ")
     assert store.load_regulations(1)[index].note == ""
     with pytest.raises(EventError):
-        store.set_note(1, index, "3速度縛り", "あ" * 301)
+        store.set_note(1, index, "メガ縛り", "あ" * 301)
 
 
 def test_old_database_gets_default_notes(tmp_path):
     path = str(tmp_path / "event.db")
     make_first_version_db(path, DEFAULT_REGULATIONS[:FIRST_DEFAULT_COUNT])
     by_name = {r.name: r for r in EventStore(db_path=path).load_regulations(1)}
-    assert by_name["サポ4編成"].note == DEFAULT_NOTES["サポ4編成"]
-    # 後から足した初期案にも説明が入ること
-    assert by_name["バランス統一"].note == DEFAULT_NOTES["バランス統一"]
+    assert by_name["絶対アカン技縛り"].note == DEFAULT_NOTES["絶対アカン技縛り"]
+    assert by_name["サポ4編成"].note == ""

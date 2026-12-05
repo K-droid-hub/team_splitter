@@ -92,17 +92,6 @@ def join_within_limit(names):
     return "、".join(shown)
 
 
-def describe_navi(regulation, groups):
-    lines = []
-    if regulation.note:
-        lines.append(regulation.note)
-    else:
-        lines.append("説明はまだありません(レギュレーション編集の「説明」で書けます)。")
-    if not groups:
-        lines.append("ポケモンの制限はありません。")
-    return "\n".join(lines)[:EMBED_FIELD_LIMIT]
-
-
 def make_board_embed(state, highlight=None, groups=()):
     embed = discord.Embed(
         title="🎲 レギュレーションルーレット",
@@ -123,8 +112,11 @@ def make_board_embed(state, highlight=None, groups=()):
             value=f"# {regulation.name}\n{regulation.pick_style}・マップ {MAP_NAME}",
             inline=False,
         )
-        # ポケモンの一覧が無いルールでも、何をすればいいか分かるよう必ず出す
-        embed.add_field(name="🧭 ナビ", value=describe_navi(regulation, groups), inline=False)
+        # 名前で分かるルールには説明を書かないので、説明があるときだけ出す
+        if regulation.note:
+            embed.add_field(
+                name="🧭 ナビ", value=regulation.note[:EMBED_FIELD_LIMIT], inline=False
+            )
         for label, names in groups:
             icon = "🚫" if label.startswith(BANNED_LABEL) else "🧩"
             embed.add_field(
@@ -245,8 +237,8 @@ def make_regulation_embed(regulations):
         rule = describe_pokemon_rule(r)
         if rule:
             line += f"({rule})"
-        if not r.note:
-            line += " ※説明なし"
+        if r.note:
+            line += " 🧭"
         lines.append(line)
     embed = discord.Embed(
         title="📝 レギュレーション一覧",
