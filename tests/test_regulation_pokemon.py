@@ -1,13 +1,11 @@
-import pytest
-
-from src.event_roulette import EventError, Regulation
+from src.event_roulette import DEFAULT_REGULATIONS, MAX_REGULATIONS, Regulation
 from src.pokemons import FALLBACK_POKEMON_DATA, PokemonInfo
 from src.regulation_pokemon import (
     BANNED_LABEL,
+    DEFAULT_BANNED_LISTS,
     DEFAULT_POKEMON_LISTS,
-    describe_pokemon_rule,
-    format_pokemon_names,
-    parse_pokemon_names,
+    display_entry,
+    load_regulations,
     pokemon_groups,
 )
 
@@ -54,7 +52,6 @@ def test_forbidden_moves_bans_single_move_set_pokemon():
     assert "ゲンガー" not in names
     # 手で指定した禁止一覧があれば、そちらを使う
     assert groups_of("絶対アカン技縛り", banned=["Gengar"]) == [(BANNED_LABEL, ["ゲンガー"])]
-    assert describe_pokemon_rule(Regulation("絶対アカン技縛り")) == "禁止はデータで自動"
 
 
 def test_manual_list_wins_over_role_rule():
@@ -66,34 +63,9 @@ def test_pink_default_is_all_known_pokemon():
     assert all(n in names for n in DEFAULT_POKEMON_LISTS["ピンク縛り"])
 
 
-def test_describe_pokemon_rule():
-    assert describe_pokemon_rule(Regulation("ピンク縛り", pokemon=["Mew"])) == "ポケモン 1 体を指定"
-    assert describe_pokemon_rule(Regulation("メガ縛り")) == "ポケモンはロールで自動"
-    assert describe_pokemon_rule(Regulation("3速度縛り")) is None
 
 
-def test_parse_accepts_japanese_english_and_separators():
-    text = "ハピナス、ニンフィア, pikachu\nミュウ・ハピナス  Mr. Mime"
-    # 「Mr. Mime」は空白を含むので英語名では通らないが、日本語名なら通る
-    with pytest.raises(EventError, match="Mr."):
-        parse_pokemon_names(text)
-    text = "ハピナス、ニンフィア, pikachu\nミュウ・ハピナス  バリヤード"
-    assert parse_pokemon_names(text) == ["Blissey", "Sylveon", "Pikachu", "Mew", "Mr. Mime"]
 
-
-def test_parse_rejects_unknown_and_accepts_extra_names():
-    with pytest.raises(EventError, match="ナゾノクサ"):
-        parse_pokemon_names("ハピナス、ナゾノクサ")
-    assert parse_pokemon_names("Newmon", extra_names=["Newmon"]) == ["Newmon"]
-
-
-def test_parse_empty_means_no_list():
-    assert parse_pokemon_names("  ") == []
-
-
-def test_format_round_trips_through_parse():
-    names = DEFAULT_POKEMON_LISTS["ピンク縛り"]
-    assert parse_pokemon_names(format_pokemon_names(names)) == names
 
 
 def test_balance_lists_all_rounders():
@@ -117,11 +89,6 @@ def test_banned_list_is_added_last():
     ]
 
 
-def test_describe_includes_banned():
-    regulation = Regulation("バランス統一", banned=["Absol", "Urshifu"])
-    assert describe_pokemon_rule(regulation) == "ポケモンはロールで自動・禁止 2 体"
-    assert describe_pokemon_rule(Regulation("x", banned=["Absol"])) == "禁止 1 体"
-
 
 def test_role_lists_drop_megas_with_base_form():
     [(_, names)] = groups_of("バランス統一")
@@ -133,3 +100,36 @@ def test_role_lists_drop_megas_with_base_form():
     # メガ縛りでは全部出す
     [(_, megas)] = groups_of("メガ縛り")
     assert "メガリザードンX" in megas and "メガルカリオ" in megas
+
+
+def test_load_regulations_matches_code():
+    regulations = load_regulations()
+    assert [r.name for r in regulations] == DEFAULT_REGULATIONS
+    assert len(regulations) <= MAX_REGULATIONS
+    by_name = {r.name: r for r in regulations}
+    assert by_name["ピンク縛り"].pokemon == DEFAULT_POKEMON_LISTS["ピンク縛り"]
+    assert "こだわりスカーフ" in by_name["3速度縛り"].note
+    assert by_name["メガ縛り"].note == ""
+    assert not any(r.draft for r in regulations)
+
+
+def test_blink_ban_list_shows_moves_in_parentheses():
+    name = "ブリンク持ちかつユナイト技以外必中禁止縛り(ADCも含む)"
+    [(label, names)] = groups_of(name, banned=DEFAULT_BANNED_LISTS[name])
+    assert label == BANNED_LABEL
+    assert len(names) == 40
+    assert "プクリン(ころがる)" in names and "バンギラス(すなじごく)" in names
+    assert "ゲンガー" in names and "メガルカリオ" in names
+    # 技の指定がないものは名前だけ
+    assert display_entry("Gengar") == "ゲンガー"
+
+
+def test_all_listed_pokemon_have_japanese_names():
+    # 一覧に書いた英語名が日本語にできる(=名前の書き間違いがない)こと
+    from src.pokemons import POKEMON_NAMES_JA
+    from src.regulation_pokemon import split_entry
+
+    lists = list(DEFAULT_POKEMON_LISTS.values()) + list(DEFAULT_BANNED_LISTS.values())
+    for entries in lists:
+        for entry in entries:
+            assert split_entry(entry)[0] in POKEMON_NAMES_JA, entry

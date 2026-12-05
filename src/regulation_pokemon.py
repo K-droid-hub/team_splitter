@@ -1,16 +1,63 @@
 """レギュレーションごとに、使えるポケモンを割り出す。
 
-- 一覧を手で指定したレギュレーション(ピンク縛りなど)は、その一覧をそのまま使う
+- 一覧を書いたレギュレーション(ピンク縛り・ブリンクの禁止など)は、その一覧をそのまま使う
 - 指定が無ければ、名前で決まるロールの条件(メガ縛り・サポ4編成・2タンク3メイジ)で絞る
 - どちらも無いもの(技・持ち物・ビルドの縛り)は、ポケモンの制限なしとして何も出さない
 """
 
 import re
 
-from src.event_roulette import EventError
-from src.pokemons import FALLBACK_POKEMONS, POKEMON_NAMES_JA, to_japanese_name
+from src.event_roulette import DEFAULT_NOTES, DEFAULT_REGULATIONS, Regulation
+from src.pokemons import to_japanese_name
 
-# 見た目がピンクのポケモンの初期案。Discord の「ポケモン指定」で直せる
+# ブリンク持ちかつユナイト技以外必中の禁止ポケモン(イベント主催の指定)。
+# 技を括弧で添えたものは、その技を使うときだけ禁止
+DEFAULT_BANNED_LISTS = {
+    "ブリンク持ちかつユナイト技以外必中禁止縛り(ADCも含む)": [
+        "Wigglytuff(ころがる)",
+        "Machamp",
+        "Dodrio",
+        "Gengar",
+        "Gyarados",
+        "Mega Gyarados",
+        "Snorlax",
+        "Moltres",
+        "Typhlosion",
+        "Azumarill",
+        "Umbreon",
+        "Scizor",
+        "Tyranitar(すなじごく)",
+        "Ho-Oh",
+        "Blaziken",
+        "Sableye",
+        "Empoleon",
+        "Garchomp",
+        "Lucario",
+        "Mega Lucario",
+        "Leafeon",
+        "Mamoswine",
+        "Palkia",
+        "Darkrai(あくのはどう)",
+        "Delphox(ニトロチャージ)",
+        "Greninja(なみのり)",
+        "Talonflame",
+        "Tsareena",
+        "Mimikyu",
+        "Solgaleo",
+        "Buzzwole",
+        "Zeraora(ボルトチェンジ)",
+        "Sirfetch'd",
+        "Falinks",
+        "Zacian",
+        "Urshifu",
+        "Quaquaval",
+        "Pawmot(かみなりパンチ)",
+        "Armarouge(ニトロチャージ)",
+        "Ceruledge",
+    ],
+}
+
+# 見た目がピンクのポケモン
 DEFAULT_POKEMON_LISTS = {
     "ピンク縛り": [
         "Blissey",
@@ -54,10 +101,6 @@ BANNED_RULES = {
     ),
 }
 
-# 名前の区切りとして受け付ける文字。スマホで打ちやすいよう、読点・カンマ・空白・中黒・改行を許す
-SEPARATORS = re.compile(r"[、,，・/\s]+")
-
-
 # unite-db はメガシンカを別のポケモンとして載せる。ゲームで選ぶのは元のポケモンなので、
 # 元が載っているメガ(リザードン・ギャラドス・ルカリオ)はロールの一覧から外す。
 # 元が載っていないミュウツーは、X と Y でロールが違うので残す
@@ -82,7 +125,7 @@ def base_name(mega_name):
 # 禁止の一覧は最後に BANNED_LABEL の見出しで足す
 def pokemon_groups(regulation, pokemons):
     if regulation.pokemon:
-        groups = [("使えるポケモン", [to_japanese_name(n) for n in regulation.pokemon])]
+        groups = [("使えるポケモン", [display_entry(n) for n in regulation.pokemon])]
     else:
         candidates = pokemons
         if regulation.name != "メガ縛り":
@@ -92,47 +135,38 @@ def pokemon_groups(regulation, pokemons):
             for label, condition in ROLE_RULES.get(regulation.name, [])
         ]
     if regulation.banned:
-        groups.append((BANNED_LABEL, [to_japanese_name(n) for n in regulation.banned]))
+        groups.append((BANNED_LABEL, [display_entry(n) for n in regulation.banned]))
     elif regulation.name in BANNED_RULES:
         label, condition = BANNED_RULES[regulation.name]
         groups.append((label, [p.japanese_name for p in pokemons if condition(p)]))
     return groups
 
 
-# 編集画面に出す短い説明
-def describe_pokemon_rule(regulation):
-    parts = []
-    if regulation.pokemon:
-        parts.append(f"ポケモン {len(regulation.pokemon)} 体を指定")
-    elif regulation.name in ROLE_RULES:
-        parts.append("ポケモンはロールで自動")
-    if regulation.banned:
-        parts.append(f"禁止 {len(regulation.banned)} 体")
-    elif regulation.name in BANNED_RULES:
-        parts.append("禁止はデータで自動")
-    return "・".join(parts) or None
+# 一覧の 1 件は「英語名」か「英語名(技)」。技を書いたものは、その技を使うときだけが対象
+ENTRY_PATTERN = re.compile(r"^(?P<name>[^()]+?)(?:\((?P<move>[^()]+)\))?$")
 
 
-def format_pokemon_names(names):
-    return "、".join(to_japanese_name(n) for n in names)
+def split_entry(entry):
+    match = ENTRY_PATTERN.match(entry)
+    if match is None:
+        return entry, None
+    return match.group("name"), match.group("move")
 
 
-# 入力された名前(日本語でも英語でも可)を unite-db の英語名に直す。
-# 知らない名前があれば、どれかを示して断る
-def parse_pokemon_names(text, extra_names=()):
-    by_japanese = {ja: en for en, ja in POKEMON_NAMES_JA.items()}
-    known = list(POKEMON_NAMES_JA) + list(FALLBACK_POKEMONS) + list(extra_names)
-    by_english = {en.lower(): en for en in known}
-    result = []
-    unknown = []
-    for token in SEPARATORS.split(text.strip()):
-        if not token:
-            continue
-        name = by_japanese.get(token) or by_english.get(token.lower())
-        if name is None:
-            unknown.append(token)
-        elif name not in result:
-            result.append(name)
-    if unknown:
-        raise EventError(f"次のポケモンが見つかりません: {'、'.join(unknown)}")
-    return result
+def display_entry(entry):
+    name, move = split_entry(entry)
+    japanese = to_japanese_name(name)
+    return f"{japanese}({move})" if move else japanese
+
+
+# コードに書いたレギュレーションの一覧を組み立てる
+def load_regulations():
+    return [
+        Regulation(
+            name,
+            pokemon=DEFAULT_POKEMON_LISTS.get(name),
+            banned=DEFAULT_BANNED_LISTS.get(name),
+            note=DEFAULT_NOTES.get(name, ""),
+        )
+        for name in DEFAULT_REGULATIONS
+    ]

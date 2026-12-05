@@ -2,10 +2,11 @@ import asyncio
 from unittest.mock import AsyncMock, Mock
 
 import src.modules.event as event_module
-from src.event_roulette import DEFAULT_REGULATIONS, TOTAL_MATCHES, Regulation, new_event
+from src.event_roulette import TOTAL_MATCHES, Regulation, new_event
 from src.pokemons import FALLBACK_POKEMON_DATA, PokemonInfo
 from src.event_store import EventStore
 from src.modules.event import BoardView, EventCog
+from src.regulation_pokemon import load_regulations
 
 TEAMS = [[(1, "アリス"), (2, "ボブ")], [(3, "キャロル"), (4, "デイブ")]]
 
@@ -36,7 +37,7 @@ def make_interaction(user_id, channel_id=100, guild_id=1, message_id=555):
 
 
 def start(cog, message_id=555):
-    state = new_event(TEAMS, {1, 2, 3, 4}, cog.store.load_regulations(1))
+    state = new_event(TEAMS, {1, 2, 3, 4}, load_regulations())
     cog.store.save_event(1, 100, message_id, state)
     return state
 
@@ -214,42 +215,6 @@ def test_join_within_limit_truncates_with_count():
     assert event_module.join_within_limit([]) == "該当なし"
 
 
-def test_set_regulation_pokemon_saves_and_refreshes(monkeypatch):
-    async def scenario():
-        monkeypatch.setattr(event_module, "get_pokemon_data", fallback_pokemon_data)
-        cog = make_cog()
-        interaction = make_interaction(1)
-        interaction.edit_original_response = AsyncMock()
-        interaction.followup.send = AsyncMock()
-        index = DEFAULT_REGULATIONS.index("ピンク縛り")
-        await cog.set_regulation_pokemon(interaction, index, "ピンク縛り", "ハピナス、ミュウ")
-        assert cog.store.load_regulations(1)[index].pokemon == ["Blissey", "Mew"]
-        interaction.edit_original_response.assert_awaited_once()
-
-        bad = make_interaction(1)
-        bad.followup.send = AsyncMock()
-        await cog.set_regulation_pokemon(bad, index, "ピンク縛り", "ナゾノクサ")
-        assert bad.followup.send.call_args.kwargs["ephemeral"] is True
-        assert cog.store.load_regulations(1)[index].pokemon == ["Blissey", "Mew"]
-
-    asyncio.run(scenario())
-
-
-def test_set_banned_pokemon_saves_separately(monkeypatch):
-    async def scenario():
-        monkeypatch.setattr(event_module, "get_pokemon_data", fallback_pokemon_data)
-        cog = make_cog()
-        interaction = make_interaction(1)
-        interaction.edit_original_response = AsyncMock()
-        name = "ブリンク持ちかつユナイト技以外必中禁止縛り(ADCも含む)"
-        index = [r.name for r in cog.store.load_regulations(1)].index(name)
-        await cog.set_regulation_pokemon(interaction, index, name, "アブソル、ウーラオス", banned=True)
-        regulation = cog.store.load_regulations(1)[index]
-        assert regulation.banned == ["Absol", "Urshifu"]
-        assert regulation.pokemon is None
-        assert "禁止ポケモン" in interaction.edit_original_response.call_args.kwargs["content"]
-
-    asyncio.run(scenario())
 
 
 def test_board_marks_banned_group():
@@ -264,15 +229,6 @@ def test_board_marks_banned_group():
 
     asyncio.run(scenario())
 
-
-def test_editor_fits_discord_rows():
-    async def scenario():
-        cog = make_cog()
-        embed, view = cog.regulation_message(1)
-        assert rows_fit(view)
-        assert len(embed.description) <= 4096
-
-    asyncio.run(scenario())
 
 
 def test_board_shows_navi_only_with_note():
@@ -296,13 +252,34 @@ def test_board_shows_navi_only_with_note():
     asyncio.run(scenario())
 
 
-def test_set_regulation_note_saves_and_refreshes():
+
+def test_rules_embed_lists_every_regulation():
     async def scenario():
+        regulations = load_regulations()
+        pokemons = await fallback_pokemon_data()
+        embed = event_module.make_rules_embed(regulations, pokemons)
+        assert len(embed.fields) == len(regulations)
+        assert len(embed) <= 6000  # Discord の埋め込み 1 つあたりの上限
+        values = {f.name: f.value for f in embed.fields}
+        speed = next(v for k, v in values.items() if "3速度縛り" in k)
+        assert "🧭" in speed and "こだわりスカーフ" in speed
+        blink = next(v for k, v in values.items() if "ブリンク" in k)
+        assert "🚫" in blink and "プクリン(ころがる)" in blink
+        free = next(v for k, v in values.items() if "フリースタイル" in k)
+        assert free == "名前のとおり"
+
+    asyncio.run(scenario())
+
+
+def test_show_rules_is_ephemeral(monkeypatch):
+    async def scenario():
+        monkeypatch.setattr(event_module, "get_pokemon_data", fallback_pokemon_data)
         cog = make_cog()
         interaction = make_interaction(1)
-        index = DEFAULT_REGULATIONS.index("3速度縛り")
-        await cog.set_regulation_note(interaction, index, "3速度縛り", "速度を 3 段階に")
-        assert cog.store.load_regulations(1)[index].note == "速度を 3 段階に"
-        interaction.response.edit_message.assert_awaited_once()
+        interaction.followup.send = AsyncMock()
+        await cog.show_rules(interaction)
+        kwargs = interaction.followup.send.call_args.kwargs
+        assert kwargs["ephemeral"] is True
+        assert kwargs["embed"].title.startswith("📜 レギュレーション一覧")
 
     asyncio.run(scenario())
