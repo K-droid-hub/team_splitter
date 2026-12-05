@@ -2,23 +2,18 @@ import json
 import os
 import sqlite3
 
-from src.event_roulette import (
-    DEFAULT_REGULATIONS,
-    MAX_REGULATION_NAME,
-    MAX_REGULATIONS,
-    EventError,
-    EventState,
-    Regulation,
-)
+from src.event_roulette import EventState
 
 # DB ファイルの既定パス。WORKDIR /app 前提で volume マウント先に載る相対パス
 DEFAULT_DB_PATH = "data/event.db"
 
 
 class EventStore:
-    """レギュレーション一覧(サーバーごと)と進行中のイベントを SQLite に永続化するストア。
+    """進行中のイベントを SQLite に永続化するストア。
 
-    イベントの途中で bot が再起動しても、選んだ番号や試合結果を失わないようにする
+    イベントの途中で bot が再起動しても、選んだ番号や試合結果を失わないようにする。
+    レギュレーションの一覧はコードで持つ(Discord からは編集しない)ので、ここには置かない。
+    以前の版が作った regulations などの表が残っていても使わない
     """
 
     def __init__(self, db_path=None):
@@ -35,17 +30,6 @@ class EventStore:
         return sqlite3.connect(self.db_path, check_same_thread=False)
 
     def _create_tables(self):
-        # 初期案を入れたサーバーを覚えておく。全部消したあとに初期案が復活しないように
-        self.connection.execute(
-            "CREATE TABLE IF NOT EXISTS regulation_guilds (guild_id INTEGER PRIMARY KEY)"
-        )
-        self.connection.execute(
-            "CREATE TABLE IF NOT EXISTS regulations ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "guild_id INTEGER NOT NULL, "
-            "name TEXT NOT NULL, "
-            "draft INTEGER NOT NULL DEFAULT 0)"
-        )
         # 進行中のイベントは、ボードを置いたテキストチャンネルに 1 つ
         self.connection.execute(
             "CREATE TABLE IF NOT EXISTS events ("
@@ -55,79 +39,6 @@ class EventStore:
             "state TEXT NOT NULL)"
         )
         self.connection.commit()
-
-    # ---- レギュレーション一覧 ----
-
-    def _seed_if_new(self, guild_id):
-        row = self.connection.execute(
-            "SELECT 1 FROM regulation_guilds WHERE guild_id = ?", (guild_id,)
-        ).fetchone()
-        if row is not None:
-            return
-        self.connection.execute(
-            "INSERT INTO regulation_guilds (guild_id) VALUES (?)", (guild_id,)
-        )
-        self.connection.executemany(
-            "INSERT INTO regulations (guild_id, name, draft) VALUES (?, ?, 0)",
-            [(guild_id, name) for name in DEFAULT_REGULATIONS],
-        )
-        self.connection.commit()
-
-    def _rows(self, guild_id):
-        self._seed_if_new(guild_id)
-        return self.connection.execute(
-            "SELECT id, name, draft FROM regulations WHERE guild_id = ? ORDER BY id",
-            (guild_id,),
-        ).fetchall()
-
-    def load_regulations(self, guild_id):
-        return [Regulation(name, bool(draft)) for _, name, draft in self._rows(guild_id)]
-
-    def add_regulation(self, guild_id, name):
-        name = " ".join(name.split())
-        if not name:
-            raise EventError("名前を入力してください。")
-        if len(name) > MAX_REGULATION_NAME:
-            raise EventError(f"名前は {MAX_REGULATION_NAME} 文字までにしてください。")
-        rows = self._rows(guild_id)
-        if len(rows) >= MAX_REGULATIONS:
-            raise EventError(f"レギュレーションは {MAX_REGULATIONS} 個までです。")
-        if any(row[1] == name for row in rows):
-            raise EventError(f"「{name}」は登録済みです。")
-        self.connection.execute(
-            "INSERT INTO regulations (guild_id, name, draft) VALUES (?, ?, 0)",
-            (guild_id, name),
-        )
-        self.connection.commit()
-
-    # index は load_regulations の並び(0 始まり)。編集画面が古くても取り違えないよう名前でも照合する
-    def _row_id(self, guild_id, index, name):
-        rows = self._rows(guild_id)
-        if not 0 <= index < len(rows) or rows[index][1] != name:
-            raise EventError("一覧が変わっています。編集画面を開き直してください。")
-        return rows[index][0]
-
-    def delete_regulation(self, guild_id, index, name):
-        row_id = self._row_id(guild_id, index, name)
-        self.connection.execute("DELETE FROM regulations WHERE id = ?", (row_id,))
-        self.connection.commit()
-
-    def toggle_draft(self, guild_id, index, name):
-        row_id = self._row_id(guild_id, index, name)
-        self.connection.execute(
-            "UPDATE regulations SET draft = 1 - draft WHERE id = ?", (row_id,)
-        )
-        self.connection.commit()
-
-    def reset_regulations(self, guild_id):
-        self.connection.execute("DELETE FROM regulations WHERE guild_id = ?", (guild_id,))
-        self.connection.execute(
-            "DELETE FROM regulation_guilds WHERE guild_id = ?", (guild_id,)
-        )
-        self.connection.commit()
-        self._seed_if_new(guild_id)
-
-    # ---- 進行中のイベント ----
 
     def save_event(self, guild_id, channel_id, message_id, state):
         self.connection.execute(

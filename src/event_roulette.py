@@ -2,7 +2,7 @@
 
 流れ:
 1. チーム分けの結果から、各チームの代表者を 1 人ずつ抽選する
-2. レギュレーション一覧を番号に割り振る。番号と中身の対応は毎回シャッフルして伏せる
+2. レギュレーション一覧に番号を振る。番号は「レギュレーション一覧」の表示と同じ
 3. 代表者が交互に番号を選び、PICK_COUNT 個をルーレットに入れる
 4. 試合ごとにルーレットを回す。重複ありの抽選なので、同じルールが続くこともある
 """
@@ -14,20 +14,49 @@ TOTAL_MATCHES = 6  # 勝敗に関わらず全 6 戦
 PICK_COUNT = 8  # 代表者が選ぶ番号の数
 MAP_NAME = "カイオーガ"
 MAX_REGULATIONS = 20  # 番号ボタンを 4 行 × 5 個に収めるための上限
-MAX_REGULATION_NAME = 40  # ボタンのラベルに番号と並べて収まる長さ
 
-# 最初に登録しておくレギュレーション案。Discord から追加・削除・ドラフト指定ができる
+# レギュレーションの一覧。Discord からは編集できず、変えるときはここを直す
 DEFAULT_REGULATIONS = [
+    # 主催のルーレット画像の時計回りの順(番号もこの順)。全員ゴールコントローラー縛りは画像に無いので末尾
     "絶対アカン技縛り",
+    "ドラフトピック",
     "移動速度アップ持ち物縛り",
     "回復アップビルドのみ",
-    "全員ゴールコントローラー縛り",
-    "サポ4編成",
-    "メガ縛り",
     "3速度縛り",
+    "サポ4編成",
+    "フリースタイル",
     "2タンク3メイジ",
+    "必中系禁止縛り",
     "ピンク縛り",
+    "メガ縛り",
+    "バースト火力なし縛り",
+    "バランス統一",
+    "レベル5進化のみ",
+    "中央エースカイリキー縛り",
+    "推しポケ縛り",
+    "ロングメイジ縛り",
+    "ブイズパーティ",
+    "全員ゴールコントローラー縛り",
 ]
+
+# ドラフトピックで行うレギュレーション。それ以外はブラインド
+DRAFT_REGULATIONS = {"ドラフトピック"}
+
+# 結果に出すルールの説明(ナビ)。名前で分かるものは出さず、
+# 説明が要るもの・使える持ち物を示すものだけ書く
+SPEED_ITEMS_NOTE = (
+    "持ち物 3 つを、軽石・充電チャーム・学習装置・おまもりこばん・こだわりスカーフの 5 つから選ぶ"
+)
+DEFAULT_NOTES = {
+    "絶対アカン技縛り": (
+        "普段は絶対に使わない技の組み合わせで戦う(例: ゲンガーなら たたりめ & シャドーボール)。"
+        "サンダーのように技の選び方が 1 通りしかないポケモンは使用不可"
+    ),
+    "移動速度アップ持ち物縛り": SPEED_ITEMS_NOTE,
+    "回復アップビルドのみ": (
+        "持ち物は、おおきなねっこ・たべのこし・かいがらのすず・きあいのハチマキから選ぶ"
+    ),
+}
 
 
 class EventError(Exception):
@@ -38,6 +67,12 @@ class EventError(Exception):
 class Regulation:
     name: str
     draft: bool = False
+    # 使えるポケモンを手で指定したときの英語名の並び。None ならロールの条件か制限なし
+    pokemon: list = None
+    # 使えないポケモンの英語名の並び。None ならロールの条件か禁止なし
+    banned: list = None
+    # 結果に出すルールの説明(ナビ)
+    note: str = ""
 
     @property
     def pick_style(self):
@@ -54,7 +89,7 @@ class Representative:
 @dataclasses.dataclass
 class EventState:
     representatives: list
-    # 並び順がそのまま番号(1 始まり)。作成時にシャッフルして中身を伏せる
+    # 並び順がそのまま番号(1 始まり)。レギュレーション一覧と同じ並び
     regulations: list
     picked: list = dataclasses.field(default_factory=list)  # 選ばれた番号を選んだ順に
     results: list = dataclasses.field(default_factory=list)  # 各試合で出た番号
@@ -142,6 +177,6 @@ def new_event(teams, present_user_ids, regulations, rng=random):
     if not regulations:
         raise EventError("レギュレーションが 1 つもありません。先に追加してください。")
     representatives = choose_representatives(teams, present_user_ids, rng)
-    shuffled = [Regulation(r.name, r.draft) for r in regulations]
-    rng.shuffle(shuffled)
-    return EventState(representatives=representatives, regulations=shuffled)
+    # 一覧と番号を一致させるため並びは変えない。後で一覧を直しても進行中の分は変わらないよう写す
+    copied = [dataclasses.replace(r) for r in regulations]
+    return EventState(representatives=representatives, regulations=copied)

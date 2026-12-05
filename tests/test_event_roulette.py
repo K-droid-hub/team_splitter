@@ -40,14 +40,14 @@ def test_representatives_fail_when_team_left_vc():
         choose_representatives(TEAMS, {1, 2})
 
 
-def test_new_event_shuffles_without_losing_regulations():
+def test_new_event_keeps_list_numbers():
     regulations = make_regulations(9)
     state = new_event(TEAMS, PRESENT, regulations, random.Random(1))
-    # 中身はそのまま、番号との対応だけが入れ替わること
-    assert sorted(r.name for r in state.regulations) == sorted(r.name for r in regulations)
-    assert [r.name for r in state.regulations] != [r.name for r in regulations]
-    # 元の一覧は書き換えないこと
-    assert [r.name for r in regulations] == [f"ルール{i}" for i in range(9)]
+    # 番号はレギュレーション一覧と同じ並びのままにすること
+    assert [r.name for r in state.regulations] == [r.name for r in regulations]
+    # 進行中の分は写しなので、元の一覧を書き換えても影響しないこと
+    regulations[0].name = "書き換え"
+    assert state.regulations[0].name == "ルール0"
 
 
 def test_new_event_needs_regulations():

@@ -2,9 +2,11 @@ import asyncio
 from unittest.mock import AsyncMock, Mock
 
 import src.modules.event as event_module
-from src.event_roulette import TOTAL_MATCHES, new_event
+from src.event_roulette import TOTAL_MATCHES, Regulation, new_event
+from src.pokemons import FALLBACK_POKEMON_DATA, PokemonInfo
 from src.event_store import EventStore
 from src.modules.event import BoardView, EventCog
+from src.regulation_pokemon import load_regulations
 
 TEAMS = [[(1, "アリス"), (2, "ボブ")], [(3, "キャロル"), (4, "デイブ")]]
 
@@ -12,6 +14,10 @@ TEAMS = [[(1, "アリス"), (2, "ボブ")], [(3, "キャロル"), (4, "デイブ
 def make_cog():
     bot = Mock()
     return EventCog(bot, store=EventStore(db_path=":memory:"))
+
+
+async def fallback_pokemon_data():
+    return [PokemonInfo(*row) for row in FALLBACK_POKEMON_DATA]
 
 
 def make_interaction(user_id, channel_id=100, guild_id=1, message_id=555):
@@ -31,7 +37,7 @@ def make_interaction(user_id, channel_id=100, guild_id=1, message_id=555):
 
 
 def start(cog, message_id=555):
-    state = new_event(TEAMS, {1, 2, 3, 4}, cog.store.load_regulations(1))
+    state = new_event(TEAMS, {1, 2, 3, 4}, load_regulations())
     cog.store.save_event(1, 100, message_id, state)
     return state
 
@@ -137,6 +143,7 @@ def test_stale_board_is_rejected():
 def test_spin_reposts_board_and_records_result(monkeypatch):
     async def scenario():
         monkeypatch.setattr(event_module, "SPIN_INTERVAL", 0)
+        monkeypatch.setattr(event_module, "get_pokemon_data", fallback_pokemon_data)
         cog = make_cog()
         state = start(cog)
         while state.phase == "pick":
@@ -172,5 +179,107 @@ def test_spin_after_all_matches_is_refused():
         interaction = make_interaction(1)
         await cog.handle_spin(interaction)
         assert interaction.response.send_message.call_args.kwargs["ephemeral"] is True
+
+    asyncio.run(scenario())
+
+
+def test_spin_result_shows_usable_pokemon(monkeypatch):
+    async def scenario():
+        monkeypatch.setattr(event_module, "SPIN_INTERVAL", 0)
+        monkeypatch.setattr(event_module, "get_pokemon_data", fallback_pokemon_data)
+        cog = make_cog()
+        state = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("2タンク3メイジ")])
+        state.pick(state.current_picker().user_id, 1)
+        cog.store.save_event(1, 100, 555, state)
+
+        interaction = make_interaction(1)
+        spinning = Mock(id=888)
+        spinning.edit = AsyncMock()
+        interaction.channel.send = AsyncMock(return_value=spinning)
+        await cog.handle_spin(interaction)
+
+        embed = spinning.edit.call_args.kwargs["embed"]
+        fields = {f.name: f.value for f in embed.fields}
+        tank = next(v for k, v in fields.items() if "ディフェンス型" in k)
+        mage = next(v for k, v in fields.items() if "特殊のアタック型" in k)
+        assert "カビゴン" in tank and "ピカチュウ" in mage
+
+    asyncio.run(scenario())
+
+
+def test_join_within_limit_truncates_with_count():
+    names = [f"ポケモン{i:03d}" for i in range(200)]
+    text = event_module.join_within_limit(names)
+    assert len(text) <= event_module.EMBED_FIELD_LIMIT
+    assert text.endswith("体")
+    assert event_module.join_within_limit([]) == "該当なし"
+
+
+
+
+def test_board_marks_banned_group():
+    async def scenario():
+        state = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("x", banned=["Absol"])])
+        state.pick(state.current_picker().user_id, 1)
+        state.spin()
+        embed = event_module.make_board_embed(
+            state, highlight=1, groups=[("禁止ポケモン", ["アブソル"])]
+        )
+        assert any(f.name.startswith("🚫 禁止ポケモン") for f in embed.fields)
+
+    asyncio.run(scenario())
+
+
+
+def test_board_shows_navi_only_with_note():
+    async def scenario():
+        state = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("3速度縛り")])
+        state.pick(state.current_picker().user_id, 1)
+        state.spin()
+        fields = {f.name: f.value for f in event_module.make_board_embed(state, highlight=1).fields}
+        # 説明が無いルールにはナビを出さない
+        assert "🧭 ナビ" not in fields
+
+        noted = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("サポ4編成", note="4 人サポ")])
+        noted.pick(noted.current_picker().user_id, 1)
+        noted.spin()
+        embed = event_module.make_board_embed(
+            noted, highlight=1, groups=[("サポート型(4体)", ["ハピナス"])]
+        )
+        navi = next(f.value for f in embed.fields if f.name == "🧭 ナビ")
+        assert navi == "4 人サポ"
+
+    asyncio.run(scenario())
+
+
+
+def test_rules_embed_lists_every_regulation():
+    async def scenario():
+        regulations = load_regulations()
+        pokemons = await fallback_pokemon_data()
+        embed = event_module.make_rules_embed(regulations, pokemons)
+        assert len(embed.fields) == len(regulations)
+        assert len(embed) <= 6000  # Discord の埋め込み 1 つあたりの上限
+        values = {f.name: f.value for f in embed.fields}
+        speed = next(v for k, v in values.items() if "移動速度アップ持ち物縛り" in k)
+        assert "🧭" in speed and "こだわりスカーフ" in speed
+        blink = next(v for k, v in values.items() if "必中系禁止縛り" in k)
+        assert "🚫" in blink and "プクリン(ころがる)" in blink
+        free = next(v for k, v in values.items() if k.endswith("フリースタイル"))
+        assert free == "名前のとおり"
+
+    asyncio.run(scenario())
+
+
+def test_show_rules_is_ephemeral(monkeypatch):
+    async def scenario():
+        monkeypatch.setattr(event_module, "get_pokemon_data", fallback_pokemon_data)
+        cog = make_cog()
+        interaction = make_interaction(1)
+        interaction.followup.send = AsyncMock()
+        await cog.show_rules(interaction)
+        kwargs = interaction.followup.send.call_args.kwargs
+        assert kwargs["ephemeral"] is True
+        assert kwargs["embed"].title.startswith("📜 レギュレーション一覧")
 
     asyncio.run(scenario())

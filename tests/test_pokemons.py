@@ -16,8 +16,10 @@ from src.pokemons import (
 def clear_pokemon_cache():
     # モジュールレベルのキャッシュがテスト間で漏れないようにする
     pokemons._cached_names = None
+    pokemons._cached_data = None
     yield
     pokemons._cached_names = None
+    pokemons._cached_data = None
 
 
 def test_pick_pokemons_returns_requested_count():
@@ -81,3 +83,35 @@ def test_get_pokemons_caches_fetched_list(monkeypatch):
     assert first == ["Pikachu", "Snorlax"]
     assert second == ["Pikachu", "Snorlax"]
     assert call_count["n"] == 1  # 2 回目はキャッシュから返る
+
+
+def test_get_pokemon_data_falls_back_with_roles(monkeypatch):
+    async def raise_error():
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(pokemons, "fetch_pokemon_data", raise_error)
+    data = asyncio.run(pokemons.get_pokemon_data())
+    assert [p.name for p in data] == FALLBACK_POKEMONS
+    by_name = {p.name: p for p in data}
+    assert by_name["Blissey"].role == "Supporter"
+    assert by_name["Pikachu"].damage_type == "Special"
+    assert by_name["Pikachu"].japanese_name == "ピカチュウ"
+
+
+def test_count_move_combos():
+    two_by_two = {
+        "skills": [
+            {"ability": "Basic"},
+            {"ability": "Move 1", "upgrades": [{}, {}]},
+            {"ability": "Move 2", "upgrades": [{}, {}]},
+        ]
+    }
+    fixed = {"skills": [{"ability": "Move 1", "upgrades": [{}]}, {"ability": "Move 2"}]}
+    assert pokemons.count_move_combos(two_by_two) == 4
+    assert pokemons.count_move_combos(fixed) == 1
+
+
+def test_fallback_has_move_combos():
+    by_name = {row[0]: row for row in pokemons.FALLBACK_POKEMON_DATA}
+    assert by_name["Zapdos"][3] == 1
+    assert by_name["Gengar"][3] == 4
