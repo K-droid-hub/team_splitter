@@ -38,7 +38,7 @@ def describe_status(state):
         return (
             f"🔢 番号選び({len(state.picked)}/{state.pick_target})\n"
             f"チーム{picker.team_index + 1}代表 **{picker.name}** さんの番です。"
-            "中身は伏せてあります。下の番号を押してください。"
+            "下の番号を押してください(番号はレギュレーション一覧と同じ)。"
         )
     if state.phase == "spin":
         return (
@@ -252,7 +252,7 @@ def make_rules_embed(regulations, pokemons):
             inline=False,
         )
     embed.set_footer(
-        text="ここでの番号は表示用です。イベントでは番号と中身の対応を毎回シャッフルします。"
+        text="ここでの番号は、イベントのボードの番号と同じです。"
     )
     return embed
 

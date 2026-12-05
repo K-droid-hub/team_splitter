@@ -2,7 +2,7 @@
 
 流れ:
 1. チーム分けの結果から、各チームの代表者を 1 人ずつ抽選する
-2. レギュレーション一覧を番号に割り振る。番号と中身の対応は毎回シャッフルして伏せる
+2. レギュレーション一覧に番号を振る。番号は「レギュレーション一覧」の表示と同じ
 3. 代表者が交互に番号を選び、PICK_COUNT 個をルーレットに入れる
 4. 試合ごとにルーレットを回す。重複ありの抽選なので、同じルールが続くこともある
 """
@@ -78,7 +78,7 @@ class Representative:
 @dataclasses.dataclass
 class EventState:
     representatives: list
-    # 並び順がそのまま番号(1 始まり)。作成時にシャッフルして中身を伏せる
+    # 並び順がそのまま番号(1 始まり)。レギュレーション一覧と同じ並び
     regulations: list
     picked: list = dataclasses.field(default_factory=list)  # 選ばれた番号を選んだ順に
     results: list = dataclasses.field(default_factory=list)  # 各試合で出た番号
@@ -166,6 +166,6 @@ def new_event(teams, present_user_ids, regulations, rng=random):
     if not regulations:
         raise EventError("レギュレーションが 1 つもありません。先に追加してください。")
     representatives = choose_representatives(teams, present_user_ids, rng)
-    shuffled = [dataclasses.replace(r) for r in regulations]
-    rng.shuffle(shuffled)
-    return EventState(representatives=representatives, regulations=shuffled)
+    # 一覧と番号を一致させるため並びは変えない。後で一覧を直しても進行中の分は変わらないよう写す
+    copied = [dataclasses.replace(r) for r in regulations]
+    return EventState(representatives=representatives, regulations=copied)
