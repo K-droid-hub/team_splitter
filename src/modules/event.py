@@ -25,7 +25,7 @@ EMBED_FIELD_LIMIT = 1024  # Discord の埋め込みフィールド 1 つあた�
 
 def describe_rules():
     return (
-        f"・各チームから代表者を 1 名(bot が抽選)\n"
+        f"・各チームから代表者を 1 名(番号を押す人。その場で決める)\n"
         f"・勝敗に関わらず全 {TOTAL_MATCHES} 戦\n"
         f"・マップは基本「{MAP_NAME}」\n"
         f"・基本はブラインド(ドラフト指定のルールのみドラフトピック)"
@@ -34,11 +34,9 @@ def describe_rules():
 
 def describe_status(state):
     if state.phase == "pick":
-        picker = state.current_picker()
         return (
             f"🔢 番号選び({len(state.picked)}/{state.pick_target})\n"
-            f"チーム{picker.team_index + 1}代表 **{picker.name}** さんの番です。"
-            "下の番号を押してください(番号はレギュレーション一覧と同じ)。"
+            "代表者が下の番号を押してください(番号はレギュレーション一覧と同じ)。"
         )
     if state.phase == "spin":
         return (
@@ -89,13 +87,6 @@ def make_board_embed(state, highlight=None, groups=()):
         title="🎲 レギュレーションルーレット",
         description=describe_rules(),
         color=discord.Color.gold(),
-    )
-    embed.add_field(
-        name="代表者",
-        value="\n".join(
-            f"チーム{r.team_index + 1}: {r.name}" for r in state.representatives
-        ),
-        inline=False,
     )
     if highlight is not None:
         regulation = state.regulation(highlight)
@@ -208,7 +199,7 @@ class EventMenuView(discord.ui.View):
         super().__init__(timeout=120)
         self.cog = cog
 
-    @discord.ui.button(label="イベント開始(代表者抽選)", style=discord.ButtonStyle.success)
+    @discord.ui.button(label="イベント開始", style=discord.ButtonStyle.success)
     async def start(self, interaction, button):
         await self.cog.start_event(interaction)
 
@@ -276,24 +267,8 @@ class EventCog(commands.Cog):
         )
 
     async def start_event(self, interaction):
-        voice = interaction.user.voice
-        if voice is None or voice.channel is None:
-            await interaction.response.send_message(
-                "ボイスチャンネルに入ってから押してください。", ephemeral=True
-            )
-            return
-        teams = self.bot.split_team.last_teams(interaction.guild_id, voice.channel.id)
-        if teams is None:
-            await interaction.response.send_message(
-                "このボイスチャンネルではまだチーム分けをしていません。"
-                "先にパネルの「チーム数で分ける」でチームを作ってください。",
-                ephemeral=True,
-            )
-            return
-        present = {m.id for m in voice.channel.members if not m.bot}
-        regulations = load_regulations()
         try:
-            state = new_event(teams, present, regulations, self.rng)
+            state = new_event(load_regulations())
         except EventError as e:
             await interaction.response.send_message(str(e), ephemeral=True)
             return
@@ -303,13 +278,8 @@ class EventCog(commands.Cog):
         async with self.lock(channel.id):
             # やり直しで開始し直したときは、前のボードを片付けてから置く
             await self.delete_board(channel)
-            mentions = " ".join(f"<@{r.user_id}>" for r in state.representatives)
             message = await channel.send(
-                content=f"代表者が決まりました: {mentions}",
-                embed=make_board_embed(state),
-                view=BoardView(self, state),
-                # 代表者にだけ通知を届ける
-                allowed_mentions=discord.AllowedMentions(users=True),
+                embed=make_board_embed(state), view=BoardView(self, state), silent=True
             )
             self.store.save_event(channel.guild.id, channel.id, message.id, state)
 
@@ -355,7 +325,7 @@ class EventCog(commands.Cog):
             if state is None:
                 return
             try:
-                state.pick(interaction.user.id, number)
+                state.pick(number)
             except EventError as e:
                 await interaction.response.send_message(str(e), ephemeral=True)
                 return

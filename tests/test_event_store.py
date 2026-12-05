@@ -5,9 +5,8 @@ from src.regulation_pokemon import load_regulations
 
 def test_event_round_trip():
     store = EventStore(db_path=":memory:")
-    teams = [[(1, "アリス")], [(2, "ボブ")]]
-    state = new_event(teams, {1, 2}, load_regulations())
-    state.pick(state.current_picker().user_id, 4)
+    state = new_event(load_regulations())
+    state.pick(4)
     store.save_event(1, 100, 555, state)
     assert store.load_event(100) == (555, state)
     # ボードを置き直したら message_id を上書きすること
