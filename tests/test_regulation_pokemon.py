@@ -42,7 +42,7 @@ def test_two_tanks_three_mages_splits_into_two_groups():
 
 
 def test_non_pokemon_rules_have_no_list():
-    assert groups_of("移動速度アップ持ち物縛り") == []
+    assert groups_of("回復アップビルドのみ") == []
     assert groups_of("3速度縛り") == []
 
 

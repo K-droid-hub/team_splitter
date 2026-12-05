@@ -2,7 +2,7 @@ import asyncio
 from unittest.mock import AsyncMock, Mock
 
 import src.modules.event as event_module
-from src.event_roulette import TOTAL_MATCHES, Regulation, new_event
+from src.event_roulette import DEFAULT_REGULATIONS, TOTAL_MATCHES, Regulation, new_event
 from src.pokemons import FALLBACK_POKEMON_DATA, PokemonInfo
 from src.event_store import EventStore
 from src.modules.event import BoardView, EventCog
@@ -221,7 +221,7 @@ def test_set_regulation_pokemon_saves_and_refreshes(monkeypatch):
         interaction = make_interaction(1)
         interaction.edit_original_response = AsyncMock()
         interaction.followup.send = AsyncMock()
-        index = 8  # ピンク縛り
+        index = DEFAULT_REGULATIONS.index("ピンク縛り")
         await cog.set_regulation_pokemon(interaction, index, "ピンク縛り", "ハピナス、ミュウ")
         assert cog.store.load_regulations(1)[index].pokemon == ["Blissey", "Mew"]
         interaction.edit_original_response.assert_awaited_once()
@@ -300,7 +300,7 @@ def test_set_regulation_note_saves_and_refreshes():
     async def scenario():
         cog = make_cog()
         interaction = make_interaction(1)
-        index = 6  # 3速度縛り
+        index = DEFAULT_REGULATIONS.index("3速度縛り")
         await cog.set_regulation_note(interaction, index, "3速度縛り", "速度を 3 段階に")
         assert cog.store.load_regulations(1)[index].note == "速度を 3 段階に"
         interaction.response.edit_message.assert_awaited_once()

@@ -6,10 +6,11 @@ from src.regulation_pokemon import DEFAULT_POKEMON_LISTS
 from src.event_roulette import (
     DEFAULT_NOTES,
     DEFAULT_REGULATIONS,
-    FIRST_DEFAULT_COUNT,
+    FIRST_DEFAULTS,
     MAX_NOTE_LENGTH,
     MAX_REGULATION_NAME,
     MAX_REGULATIONS,
+    RETIRED_DEFAULTS,
     EventError,
     EventState,
     Regulation,
@@ -116,9 +117,9 @@ class EventStore:
         self.connection.execute(
             "INSERT OR IGNORE INTO regulation_defaults (guild_id, name) "
             "SELECT g.guild_id, d.name FROM regulation_guilds g, "
-            "(SELECT ? AS name" + " UNION ALL SELECT ?" * (FIRST_DEFAULT_COUNT - 1) + ") d "
+            "(SELECT ? AS name" + " UNION ALL SELECT ?" * (len(FIRST_DEFAULTS) - 1) + ") d "
             "WHERE NOT EXISTS (SELECT 1 FROM regulation_defaults r WHERE r.guild_id = g.guild_id)",
-            DEFAULT_REGULATIONS[:FIRST_DEFAULT_COUNT],
+            FIRST_DEFAULTS,
         )
 
     # ---- レギュレーション一覧 ----
@@ -131,6 +132,7 @@ class EventStore:
                 "SELECT name FROM regulation_defaults WHERE guild_id = ?", (guild_id,)
             )
         }
+        self._retire_defaults(guild_id, offered)
         pending = [name for name in DEFAULT_REGULATIONS if name not in offered]
         if not pending:
             return
@@ -161,6 +163,23 @@ class EventStore:
             "INSERT INTO regulation_defaults (guild_id, name) VALUES (?, ?)",
             [(guild_id, name) for name in pending],
         )
+        self.connection.commit()
+
+    # 初期案から外した案を消す。初期案として入れたもの(記録が残っているもの)だけが対象で、
+    # 記録も消すので 1 度きり。後から手で足し直した同名の案は残る
+    def _retire_defaults(self, guild_id, offered):
+        retired = [name for name in RETIRED_DEFAULTS if name in offered]
+        if not retired:
+            return
+        for name in retired:
+            self.connection.execute(
+                "DELETE FROM regulations WHERE guild_id = ? AND name = ?", (guild_id, name)
+            )
+            self.connection.execute(
+                "DELETE FROM regulation_defaults WHERE guild_id = ? AND name = ?",
+                (guild_id, name),
+            )
+            offered.discard(name)
         self.connection.commit()
 
     def _rows(self, guild_id):

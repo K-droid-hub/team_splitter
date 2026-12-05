@@ -5,7 +5,7 @@ import pytest
 from src.event_roulette import (
     DEFAULT_NOTES,
     DEFAULT_REGULATIONS,
-    FIRST_DEFAULT_COUNT,
+    FIRST_DEFAULTS,
     MAX_REGULATIONS,
     EventError,
     new_event,
@@ -58,14 +58,15 @@ def test_add_refuses_over_limit():
 
 def test_toggle_and_delete_check_name():
     store = make_store()
-    store.toggle_draft(1, 5, "メガ縛り")
-    assert store.load_regulations(1)[5].draft
-    store.toggle_draft(1, 5, "メガ縛り")
-    assert not store.load_regulations(1)[5].draft
+    mega = DEFAULT_REGULATIONS.index("メガ縛り")
+    store.toggle_draft(1, mega, "メガ縛り")
+    assert store.load_regulations(1)[mega].draft
+    store.toggle_draft(1, mega, "メガ縛り")
+    assert not store.load_regulations(1)[mega].draft
     # 一覧が変わって番号と名前が食い違ったら、別の項目を触らずに断ること
     with pytest.raises(EventError):
         store.delete_regulation(1, 0, "メガ縛り")
-    store.delete_regulation(1, 5, "メガ縛り")
+    store.delete_regulation(1, mega, "メガ縛り")
     assert "メガ縛り" not in names(store)
 
 
@@ -158,14 +159,15 @@ def make_first_version_db(path, names):
 
 def test_existing_guild_gets_only_new_defaults_once(tmp_path):
     path = str(tmp_path / "event.db")
-    first = DEFAULT_REGULATIONS[:FIRST_DEFAULT_COUNT]
     # 最初の版で「メガ縛り」を消していたサーバー
-    make_first_version_db(path, [n for n in first if n != "メガ縛り"])
+    make_first_version_db(path, [n for n in FIRST_DEFAULTS if n != "メガ縛り"])
 
     store = EventStore(db_path=path)
     loaded = names(store)
-    # 後から足した初期案だけが末尾に入り、消した案は復活しないこと
-    assert loaded == [n for n in first if n != "メガ縛り"] + DEFAULT_REGULATIONS[FIRST_DEFAULT_COUNT:]
+    # 後から足した初期案だけが末尾に入り、消した案は復活せず、外した案は消えること
+    assert loaded == [
+        n for n in FIRST_DEFAULTS if n not in ("メガ縛り", "移動速度アップ持ち物縛り")
+    ] + [n for n in DEFAULT_REGULATIONS if n not in FIRST_DEFAULTS]
 
     # 新しい案を消しても、次の起動で復活しないこと
     store.delete_regulation(1, len(loaded) - 1, loaded[-1])
@@ -174,8 +176,7 @@ def test_existing_guild_gets_only_new_defaults_once(tmp_path):
 
 def test_manually_added_default_is_not_duplicated(tmp_path):
     path = str(tmp_path / "event.db")
-    first = DEFAULT_REGULATIONS[:FIRST_DEFAULT_COUNT]
-    make_first_version_db(path, first + ["バランス統一"])
+    make_first_version_db(path, FIRST_DEFAULTS + ["バランス統一"])
     loaded = names(EventStore(db_path=path))
     assert loaded.count("バランス統一") == 1
 
@@ -195,7 +196,8 @@ def test_defaults_have_notes_and_set_note():
     store = make_store()
     by_name = {r.name: r for r in store.load_regulations(1)}
     assert by_name["絶対アカン技縛り"].note == DEFAULT_NOTES["絶対アカン技縛り"]
-    assert by_name["3速度縛り"].note == by_name["移動速度アップ持ち物縛り"].note
+    assert "こだわりスカーフ" in by_name["3速度縛り"].note
+    assert "移動速度アップ持ち物縛り" not in by_name
     assert by_name["メガ縛り"].note == ""
     index = DEFAULT_REGULATIONS.index("メガ縛り")
     store.set_note(1, index, "メガ縛り", "  1 行目   です \n\n 2 行目 ")
@@ -208,7 +210,17 @@ def test_defaults_have_notes_and_set_note():
 
 def test_old_database_gets_default_notes(tmp_path):
     path = str(tmp_path / "event.db")
-    make_first_version_db(path, DEFAULT_REGULATIONS[:FIRST_DEFAULT_COUNT])
+    make_first_version_db(path, FIRST_DEFAULTS)
     by_name = {r.name: r for r in EventStore(db_path=path).load_regulations(1)}
     assert by_name["絶対アカン技縛り"].note == DEFAULT_NOTES["絶対アカン技縛り"]
     assert by_name["サポ4編成"].note == ""
+
+
+def test_retired_default_is_removed_once(tmp_path):
+    path = str(tmp_path / "event.db")
+    make_first_version_db(path, FIRST_DEFAULTS)
+    store = EventStore(db_path=path)
+    assert "移動速度アップ持ち物縛り" not in names(store)
+    # 手で足し直したものは、次の起動でも消さないこと
+    store.add_regulation(1, "移動速度アップ持ち物縛り")
+    assert "移動速度アップ持ち物縛り" in names(EventStore(db_path=path))
