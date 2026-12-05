@@ -263,9 +263,9 @@ def test_rules_embed_lists_every_regulation():
         values = {f.name: f.value for f in embed.fields}
         speed = next(v for k, v in values.items() if "移動速度アップ持ち物縛り" in k)
         assert "🧭" in speed and "こだわりスカーフ" in speed
-        blink = next(v for k, v in values.items() if "ブリンク" in k)
+        blink = next(v for k, v in values.items() if "必中系禁止縛り" in k)
         assert "🚫" in blink and "プクリン(ころがる)" in blink
-        free = next(v for k, v in values.items() if "フリースタイル" in k)
+        free = next(v for k, v in values.items() if k.endswith("フリースタイル"))
         assert free == "名前のとおり"
 
     asyncio.run(scenario())

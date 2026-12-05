@@ -77,14 +77,14 @@ def test_balance_lists_all_rounders():
 
 def test_new_rules_without_lists_show_nothing():
     assert groups_of("バースト火力なし縛り") == []
-    assert groups_of("フリースタイル(推しポケモン)") == []
-    assert groups_of("ブリンク持ちかつユナイト技以外必中禁止縛り(ADCも含む)") == []
+    assert groups_of("フリースタイル") == []
+    assert groups_of("必中系禁止縛り") == []
 
 
 def test_banned_list_is_added_last():
     groups = groups_of("バランス統一", banned=["Lucario"])
     assert groups[-1] == (BANNED_LABEL, ["ルカリオ"])
-    assert groups_of("フリースタイル(推しポケモン)", banned=["Absol"]) == [
+    assert groups_of("フリースタイル", banned=["Absol"]) == [
         (BANNED_LABEL, ["アブソル"])
     ]
 
@@ -116,7 +116,7 @@ def test_load_regulations_matches_code():
 
 
 def test_blink_ban_list_shows_moves_in_parentheses():
-    name = "ブリンク持ちかつユナイト技以外必中禁止縛り(ADCも含む)"
+    name = "必中系禁止縛り"
     [(label, names)] = groups_of(name, banned=DEFAULT_BANNED_LISTS[name])
     assert label == BANNED_LABEL
     assert len(names) == 40
@@ -135,3 +135,19 @@ def test_all_listed_pokemon_have_japanese_names():
     for entries in lists:
         for entry in entries:
             assert split_entry(entry)[0] in POKEMON_NAMES_JA, entry
+
+
+def test_eevee_party_and_level_five_lists():
+    regulations = {r.name: r for r in load_regulations()}
+    eevee = pokemon_groups(regulations["ブイズパーティ"], POKEMONS)
+    assert eevee == [
+        ("使えるポケモン", ["シャワーズ", "サンダース", "ブースター", "エーフィ", "ブラッキー", "リーフィア", "グレイシア", "ニンフィア"])
+    ]
+    [(_, level_five)] = pokemon_groups(regulations["レベル5進化のみ"], POKEMONS)
+    assert len(level_five) == 13 and "ハッサム" in level_five and "カイリキー" not in level_five
+
+
+def test_long_mage_lists_special_attackers():
+    [(label, names)] = groups_of("ロングメイジ縛り")
+    assert "特殊のアタック型" in label
+    assert "ピカチュウ" in names and "ジュナイパー" not in names

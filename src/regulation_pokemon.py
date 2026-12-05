@@ -15,10 +15,10 @@ from src.event_roulette import (
 )
 from src.pokemons import to_japanese_name
 
-# ブリンク持ちかつユナイト技以外必中の禁止ポケモン(イベント主催の指定)。
+# 必中系禁止縛り(ブリンク持ちかつユナイト技以外必中)の禁止ポケモン(イベント主催の指定)。
 # 技を括弧で添えたものは、その技を使うときだけ禁止
 DEFAULT_BANNED_LISTS = {
-    "ブリンク持ちかつユナイト技以外必中禁止縛り(ADCも含む)": [
+    "必中系禁止縛り": [
         "Wigglytuff(ころがる)",
         "Machamp",
         "Dodrio",
@@ -78,6 +78,33 @@ DEFAULT_POKEMON_LISTS = {
         "Espeon",
         "Hoopa",
     ],
+    # イーブイの進化系
+    "ブイズパーティ": [
+        "Vaporeon",
+        "Jolteon",
+        "Flareon",
+        "Espeon",
+        "Umbreon",
+        "Leafeon",
+        "Glaceon",
+        "Sylveon",
+    ],
+    # unite-db の evolution で、進化が 1 回だけ・レベル 5 のもの(2026-12-05 時点)
+    "レベル5進化のみ": [
+        "Armarouge",
+        "Ceruledge",
+        "Dodrio",
+        "Greedent",
+        "Mega Mewtwo X",
+        "Mega Mewtwo Y",
+        "Raichu",
+        "Rapidash",
+        "Scizor",
+        "Sirfetch'd",
+        "Trevenant",
+        "Urshifu",
+        "Zoroark",
+    ],
 }
 
 # (表示の見出し, 条件) の並び。チームの編成を表すものは見出しに体数も書く
@@ -90,6 +117,12 @@ ROLE_RULES = {
     ],
     "バランス統一": [
         ("バランス型", lambda p: p.role == "All-Rounder"),
+    ],
+    "ロングメイジ縛り": [
+        (
+            "ロングメイジ = 特殊のアタック型",
+            lambda p: p.role == "Attacker" and p.damage_type == "Special",
+        ),
     ],
     "2タンク3メイジ": [
         ("タンク = ディフェンス型(2体)", lambda p: p.role == "Defender"),
