@@ -261,7 +261,7 @@ def test_rules_embed_lists_every_regulation():
         assert len(embed.fields) == len(regulations)
         assert len(embed) <= 6000  # Discord の埋め込み 1 つあたりの上限
         values = {f.name: f.value for f in embed.fields}
-        speed = next(v for k, v in values.items() if "3速度縛り" in k)
+        speed = next(v for k, v in values.items() if "移動速度アップ持ち物縛り" in k)
         assert "🧭" in speed and "こだわりスカーフ" in speed
         blink = next(v for k, v in values.items() if "ブリンク" in k)
         assert "🚫" in blink and "プクリン(ころがる)" in blink

@@ -108,9 +108,11 @@ def test_load_regulations_matches_code():
     assert len(regulations) <= MAX_REGULATIONS
     by_name = {r.name: r for r in regulations}
     assert by_name["ピンク縛り"].pokemon == DEFAULT_POKEMON_LISTS["ピンク縛り"]
-    assert "こだわりスカーフ" in by_name["3速度縛り"].note
+    assert "こだわりスカーフ" in by_name["移動速度アップ持ち物縛り"].note
+    assert by_name["3速度縛り"].note == ""
     assert by_name["メガ縛り"].note == ""
-    assert not any(r.draft for r in regulations)
+    # ドラフトピックで行うのは「ドラフトピック」だけ
+    assert [r.name for r in regulations if r.draft] == ["ドラフトピック"]
 
 
 def test_blink_ban_list_shows_moves_in_parentheses():

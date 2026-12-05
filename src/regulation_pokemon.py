@@ -7,7 +7,12 @@
 
 import re
 
-from src.event_roulette import DEFAULT_NOTES, DEFAULT_REGULATIONS, Regulation
+from src.event_roulette import (
+    DEFAULT_NOTES,
+    DEFAULT_REGULATIONS,
+    DRAFT_REGULATIONS,
+    Regulation,
+)
 from src.pokemons import to_japanese_name
 
 # ブリンク持ちかつユナイト技以外必中の禁止ポケモン(イベント主催の指定)。
@@ -168,6 +173,7 @@ def load_regulations():
     return [
         Regulation(
             name,
+            draft=name in DRAFT_REGULATIONS,
             pokemon=DEFAULT_POKEMON_LISTS.get(name),
             banned=DEFAULT_BANNED_LISTS.get(name),
             note=DEFAULT_NOTES.get(name, ""),
