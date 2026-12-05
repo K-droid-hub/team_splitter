@@ -58,14 +58,37 @@ BANNED_RULES = {
 SEPARATORS = re.compile(r"[、,，・/\s]+")
 
 
+# unite-db はメガシンカを別のポケモンとして載せる。ゲームで選ぶのは元のポケモンなので、
+# 元が載っているメガ(リザードン・ギャラドス・ルカリオ)はロールの一覧から外す。
+# 元が載っていないミュウツーは、X と Y でロールが違うので残す
+def without_duplicate_megas(pokemons):
+    names = {p.name for p in pokemons}
+    return [
+        p
+        for p in pokemons
+        if not (p.name.startswith("Mega ") and base_name(p.name) in names)
+    ]
+
+
+def base_name(mega_name):
+    # "Mega Charizard X" -> "Charizard"、"Mega Lucario" -> "Lucario"
+    parts = mega_name.split(" ")[1:]
+    if len(parts) > 1 and parts[-1] in ("X", "Y"):
+        parts = parts[:-1]
+    return " ".join(parts)
+
+
 # [(見出し, [日本語名, ...]), ...] を返す。ポケモンの制限が無いレギュレーションは空。
 # 禁止の一覧は最後に BANNED_LABEL の見出しで足す
 def pokemon_groups(regulation, pokemons):
     if regulation.pokemon:
         groups = [("使えるポケモン", [to_japanese_name(n) for n in regulation.pokemon])]
     else:
+        candidates = pokemons
+        if regulation.name != "メガ縛り":
+            candidates = without_duplicate_megas(pokemons)
         groups = [
-            (label, [p.japanese_name for p in pokemons if condition(p)])
+            (label, [p.japanese_name for p in candidates if condition(p)])
             for label, condition in ROLE_RULES.get(regulation.name, [])
         ]
     if regulation.banned:

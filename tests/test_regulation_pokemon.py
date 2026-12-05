@@ -121,3 +121,15 @@ def test_describe_includes_banned():
     regulation = Regulation("バランス統一", banned=["Absol", "Urshifu"])
     assert describe_pokemon_rule(regulation) == "ポケモンはロールで自動・禁止 2 体"
     assert describe_pokemon_rule(Regulation("x", banned=["Absol"])) == "禁止 1 体"
+
+
+def test_role_lists_drop_megas_with_base_form():
+    [(_, names)] = groups_of("バランス統一")
+    # 元のポケモンが載っているメガは重ねて出さない
+    assert "リザードン" in names and "メガリザードンX" not in names
+    assert "ルカリオ" in names and "メガルカリオ" not in names
+    # ミュウツーは元が載っていないので、バランス型の X だけ残る
+    assert "メガミュウツーX" in names and "メガミュウツーY" not in names
+    # メガ縛りでは全部出す
+    [(_, megas)] = groups_of("メガ縛り")
+    assert "メガリザードンX" in megas and "メガルカリオ" in megas
