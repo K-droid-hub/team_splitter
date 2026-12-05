@@ -4,8 +4,10 @@ import sqlite3
 
 from src.regulation_pokemon import DEFAULT_POKEMON_LISTS
 from src.event_roulette import (
+    DEFAULT_NOTES,
     DEFAULT_REGULATIONS,
     FIRST_DEFAULT_COUNT,
+    MAX_NOTE_LENGTH,
     MAX_REGULATION_NAME,
     MAX_REGULATIONS,
     EventError,
@@ -56,10 +58,12 @@ class EventStore:
             "name TEXT NOT NULL, "
             "draft INTEGER NOT NULL DEFAULT 0, "
             "pokemon TEXT, "
-            "banned TEXT)"
+            "banned TEXT, "
+            "note TEXT)"
         )
         self._migrate_pokemon_column()
         self._migrate_banned_column()
+        self._migrate_note_column()
         # サーバーごとに、どの初期案をもう入れたか。後から足した初期案を既存のサーバーにも
         # 1 度だけ入れ、消した案が復活しないようにする
         self.connection.execute(
@@ -96,6 +100,17 @@ class EventStore:
         if "banned" not in columns:
             self.connection.execute("ALTER TABLE regulations ADD COLUMN banned TEXT")
 
+    # 説明の列が無い DB に列を足し、初期案の説明を入れる
+    def _migrate_note_column(self):
+        columns = [row[1] for row in self.connection.execute("PRAGMA table_info(regulations)")]
+        if "note" in columns:
+            return
+        self.connection.execute("ALTER TABLE regulations ADD COLUMN note TEXT")
+        for name, note in DEFAULT_NOTES.items():
+            self.connection.execute(
+                "UPDATE regulations SET note = ? WHERE name = ?", (note, name)
+            )
+
     # この表を作る前に初期案を入れたサーバーは、最初の版の初期案を入れ済みとして記録する
     def _migrate_offered_defaults(self):
         self.connection.execute(
@@ -129,9 +144,15 @@ class EventStore:
             "INSERT OR IGNORE INTO regulation_guilds (guild_id) VALUES (?)", (guild_id,)
         )
         self.connection.executemany(
-            "INSERT INTO regulations (guild_id, name, draft, pokemon) VALUES (?, ?, 0, ?)",
+            "INSERT INTO regulations (guild_id, name, draft, pokemon, note) "
+            "VALUES (?, ?, 0, ?, ?)",
             [
-                (guild_id, name, dump_pokemon(DEFAULT_POKEMON_LISTS.get(name)))
+                (
+                    guild_id,
+                    name,
+                    dump_pokemon(DEFAULT_POKEMON_LISTS.get(name)),
+                    DEFAULT_NOTES.get(name),
+                )
                 for name in pending
                 if name not in existing  # 手で同じ名前を足していたら二重にしない
             ],
@@ -145,15 +166,17 @@ class EventStore:
     def _rows(self, guild_id):
         self._seed_if_new(guild_id)
         return self.connection.execute(
-            "SELECT id, name, draft, pokemon, banned FROM regulations "
+            "SELECT id, name, draft, pokemon, banned, note FROM regulations "
             "WHERE guild_id = ? ORDER BY id",
             (guild_id,),
         ).fetchall()
 
     def load_regulations(self, guild_id):
         return [
-            Regulation(name, bool(draft), load_pokemon(pokemon), load_pokemon(banned))
-            for _, name, draft, pokemon, banned in self._rows(guild_id)
+            Regulation(
+                name, bool(draft), load_pokemon(pokemon), load_pokemon(banned), note or ""
+            )
+            for _, name, draft, pokemon, banned, note in self._rows(guild_id)
         ]
 
     def add_regulation(self, guild_id, name):
@@ -205,6 +228,17 @@ class EventStore:
         row_id = self._row_id(guild_id, index, name)
         self.connection.execute(
             "UPDATE regulations SET banned = ? WHERE id = ?", (dump_pokemon(banned), row_id)
+        )
+        self.connection.commit()
+
+    # 結果に出す説明を書き換える。改行は残し、行ごとの余分な空白は詰める
+    def set_note(self, guild_id, index, name, note):
+        note = "\n".join(" ".join(line.split()) for line in note.strip().splitlines()).strip()
+        if len(note) > MAX_NOTE_LENGTH:
+            raise EventError(f"説明は {MAX_NOTE_LENGTH} 文字までにしてください。")
+        row_id = self._row_id(guild_id, index, name)
+        self.connection.execute(
+            "UPDATE regulations SET note = ? WHERE id = ?", (note or None, row_id)
         )
         self.connection.commit()
 

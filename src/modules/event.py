@@ -6,6 +6,7 @@ from discord.ext import commands
 
 from src.event_roulette import (
     MAP_NAME,
+    MAX_NOTE_LENGTH,
     MAX_REGULATION_NAME,
     MAX_REGULATIONS,
     TOTAL_MATCHES,
@@ -91,6 +92,17 @@ def join_within_limit(names):
     return "、".join(shown)
 
 
+def describe_navi(regulation, groups):
+    lines = []
+    if regulation.note:
+        lines.append(regulation.note)
+    else:
+        lines.append("説明はまだありません(レギュレーション編集の「説明」で書けます)。")
+    if not groups:
+        lines.append("ポケモンの制限はありません。")
+    return "\n".join(lines)[:EMBED_FIELD_LIMIT]
+
+
 def make_board_embed(state, highlight=None, groups=()):
     embed = discord.Embed(
         title="🎲 レギュレーションルーレット",
@@ -111,9 +123,12 @@ def make_board_embed(state, highlight=None, groups=()):
             value=f"# {regulation.name}\n{regulation.pick_style}・マップ {MAP_NAME}",
             inline=False,
         )
+        # ポケモンの一覧が無いルールでも、何をすればいいか分かるよう必ず出す
+        embed.add_field(name="🧭 ナビ", value=describe_navi(regulation, groups), inline=False)
         for label, names in groups:
+            icon = "🚫" if label.startswith(BANNED_LABEL) else "🧩"
             embed.add_field(
-                name=f"{'🚫' if label == BANNED_LABEL else '🧩'} {label}({len(names)} 体)",
+                name=f"{icon} {label}({len(names)} 体)",
                 value=join_within_limit(names),
                 inline=False,
             )
@@ -230,6 +245,8 @@ def make_regulation_embed(regulations):
         rule = describe_pokemon_rule(r)
         if rule:
             line += f"({rule})"
+        if not r.note:
+            line += " ※説明なし"
         lines.append(line)
     embed = discord.Embed(
         title="📝 レギュレーション一覧",
@@ -298,6 +315,27 @@ class PokemonListModal(discord.ui.Modal, title="使えるポケモンを指定")
         )
 
 
+class NoteModal(discord.ui.Modal, title="ルールの説明(ナビ)"):
+    def __init__(self, cog, index, name, current):
+        super().__init__()
+        self.cog = cog
+        self.index = index
+        self.regulation_name = name
+        self.note_input = discord.ui.TextInput(
+            label="結果に出す説明(空にすると説明なし)",
+            style=discord.TextStyle.paragraph,
+            default=current,
+            required=False,
+            max_length=MAX_NOTE_LENGTH,
+        )
+        self.add_item(self.note_input)
+
+    async def on_submit(self, interaction):
+        await self.cog.set_regulation_note(
+            interaction, self.index, self.regulation_name, self.note_input.value
+        )
+
+
 class RegulationEditView(discord.ui.View):
     def __init__(self, cog, regulations):
         super().__init__(timeout=300)
@@ -327,6 +365,10 @@ class RegulationEditView(discord.ui.View):
     @discord.ui.button(label="ポケモン指定", style=discord.ButtonStyle.primary, row=1)
     async def pokemon(self, interaction, button):
         await self.cog.open_pokemon_editor(interaction, self)
+
+    @discord.ui.button(label="説明", style=discord.ButtonStyle.primary, row=2)
+    async def note(self, interaction, button):
+        await self.cog.open_note_editor(interaction, self)
 
     @discord.ui.button(label="禁止ポケモン指定", style=discord.ButtonStyle.danger, row=2)
     async def banned(self, interaction, button):
@@ -518,6 +560,30 @@ class EventCog(commands.Cog):
         await interaction.response.send_modal(
             PokemonListModal(self, index, name, current, banned)
         )
+
+    async def open_note_editor(self, interaction, view):
+        target = view.selected_regulation()
+        if target is None:
+            await interaction.response.send_message(
+                "先に上のメニューで項目を選んでください。", ephemeral=True
+            )
+            return
+        index, name = target
+        current = view.regulations[index].note
+        await interaction.response.send_modal(NoteModal(self, index, name, current))
+
+    async def set_regulation_note(self, interaction, index, name, text):
+        guild_id = interaction.guild_id
+        try:
+            self.store.set_note(guild_id, index, name, text)
+        except EventError as e:
+            await interaction.response.send_message(str(e), ephemeral=True)
+            return
+        content = (
+            f"「{name}」の説明を書き換えました。" if text.strip() else f"「{name}」の説明を外しました。"
+        )
+        embed, new_view = self.regulation_message(guild_id)
+        await interaction.response.edit_message(content=content, embed=embed, view=new_view)
 
     async def set_regulation_pokemon(self, interaction, index, name, text, banned=False):
         guild_id = interaction.guild_id

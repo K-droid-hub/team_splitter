@@ -46,6 +46,14 @@ ROLE_RULES = {
 
 BANNED_LABEL = "禁止ポケモン"
 
+# 使えないポケモンをデータから決めるもの。(見出し, 条件)
+BANNED_RULES = {
+    "絶対アカン技縛り": (
+        f"{BANNED_LABEL}(技の選び方が 1 通り)",
+        lambda p: p.move_combos == 1,
+    ),
+}
+
 # 名前の区切りとして受け付ける文字。スマホで打ちやすいよう、読点・カンマ・空白・中黒・改行を許す
 SEPARATORS = re.compile(r"[、,，・/\s]+")
 
@@ -62,6 +70,9 @@ def pokemon_groups(regulation, pokemons):
         ]
     if regulation.banned:
         groups.append((BANNED_LABEL, [to_japanese_name(n) for n in regulation.banned]))
+    elif regulation.name in BANNED_RULES:
+        label, condition = BANNED_RULES[regulation.name]
+        groups.append((label, [p.japanese_name for p in pokemons if condition(p)]))
     return groups
 
 
@@ -74,6 +85,8 @@ def describe_pokemon_rule(regulation):
         parts.append("ポケモンはロールで自動")
     if regulation.banned:
         parts.append(f"禁止 {len(regulation.banned)} 体")
+    elif regulation.name in BANNED_RULES:
+        parts.append("禁止はデータで自動")
     return "・".join(parts) or None
 
 

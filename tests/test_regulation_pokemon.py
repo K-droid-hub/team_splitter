@@ -42,8 +42,19 @@ def test_two_tanks_three_mages_splits_into_two_groups():
 
 
 def test_non_pokemon_rules_have_no_list():
-    assert groups_of("絶対アカン技縛り") == []
+    assert groups_of("移動速度アップ持ち物縛り") == []
     assert groups_of("3速度縛り") == []
+
+
+def test_forbidden_moves_bans_single_move_set_pokemon():
+    [(label, names)] = groups_of("絶対アカン技縛り")
+    assert label.startswith(BANNED_LABEL)
+    # サンダーは技の選び方が 1 通りなので使用不可、ゲンガーは選べるので使える
+    assert "サンダー" in names
+    assert "ゲンガー" not in names
+    # 手で指定した禁止一覧があれば、そちらを使う
+    assert groups_of("絶対アカン技縛り", banned=["Gengar"]) == [(BANNED_LABEL, ["ゲンガー"])]
+    assert describe_pokemon_rule(Regulation("絶対アカン技縛り")) == "禁止はデータで自動"
 
 
 def test_manual_list_wins_over_role_rule():

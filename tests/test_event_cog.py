@@ -273,3 +273,36 @@ def test_editor_fits_discord_rows():
         assert len(embed.description) <= 4096
 
     asyncio.run(scenario())
+
+
+def test_board_always_shows_navi():
+    async def scenario():
+        state = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("3速度縛り")])
+        state.pick(state.current_picker().user_id, 1)
+        state.spin()
+        fields = {f.name: f.value for f in event_module.make_board_embed(state, highlight=1).fields}
+        assert "説明はまだありません" in fields["🧭 ナビ"]
+        assert "ポケモンの制限はありません" in fields["🧭 ナビ"]
+
+        noted = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("サポ4編成", note="4 人サポ")])
+        noted.pick(noted.current_picker().user_id, 1)
+        noted.spin()
+        embed = event_module.make_board_embed(
+            noted, highlight=1, groups=[("サポート型(4体)", ["ハピナス"])]
+        )
+        navi = next(f.value for f in embed.fields if f.name == "🧭 ナビ")
+        assert navi == "4 人サポ"
+
+    asyncio.run(scenario())
+
+
+def test_set_regulation_note_saves_and_refreshes():
+    async def scenario():
+        cog = make_cog()
+        interaction = make_interaction(1)
+        index = 6  # 3速度縛り
+        await cog.set_regulation_note(interaction, index, "3速度縛り", "速度を 3 段階に")
+        assert cog.store.load_regulations(1)[index].note == "速度を 3 段階に"
+        interaction.response.edit_message.assert_awaited_once()
+
+    asyncio.run(scenario())

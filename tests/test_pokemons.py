@@ -96,3 +96,22 @@ def test_get_pokemon_data_falls_back_with_roles(monkeypatch):
     assert by_name["Blissey"].role == "Supporter"
     assert by_name["Pikachu"].damage_type == "Special"
     assert by_name["Pikachu"].japanese_name == "ピカチュウ"
+
+
+def test_count_move_combos():
+    two_by_two = {
+        "skills": [
+            {"ability": "Basic"},
+            {"ability": "Move 1", "upgrades": [{}, {}]},
+            {"ability": "Move 2", "upgrades": [{}, {}]},
+        ]
+    }
+    fixed = {"skills": [{"ability": "Move 1", "upgrades": [{}]}, {"ability": "Move 2"}]}
+    assert pokemons.count_move_combos(two_by_two) == 4
+    assert pokemons.count_move_combos(fixed) == 1
+
+
+def test_fallback_has_move_combos():
+    by_name = {row[0]: row for row in pokemons.FALLBACK_POKEMON_DATA}
+    assert by_name["Zapdos"][3] == 1
+    assert by_name["Gengar"][3] == 4
