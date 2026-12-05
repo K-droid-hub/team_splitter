@@ -27,7 +27,14 @@ DEFAULT_REGULATIONS = [
     "3速度縛り",
     "2タンク3メイジ",
     "ピンク縛り",
+    "バースト火力なし縛り",
+    "バランス統一",
+    "ブリンク持ちかつユナイト技以外必中禁止縛り(ADCも含む)",
+    "フリースタイル(推しポケモン)",
 ]
+
+# 最初の版で配った初期案。これより後に足した案は、既存のサーバーにも 1 度だけ追加する
+FIRST_DEFAULT_COUNT = 9
 
 
 class EventError(Exception):
@@ -40,6 +47,8 @@ class Regulation:
     draft: bool = False
     # 使えるポケモンを手で指定したときの英語名の並び。None ならロールの条件か制限なし
     pokemon: list = None
+    # 使えないポケモンの英語名の並び。None なら禁止なし
+    banned: list = None
 
     @property
     def pick_style(self):

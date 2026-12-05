@@ -3,6 +3,7 @@ import pytest
 from src.event_roulette import EventError, Regulation
 from src.pokemons import FALLBACK_POKEMON_DATA, PokemonInfo
 from src.regulation_pokemon import (
+    BANNED_LABEL,
     DEFAULT_POKEMON_LISTS,
     describe_pokemon_rule,
     format_pokemon_names,
@@ -13,8 +14,8 @@ from src.regulation_pokemon import (
 POKEMONS = [PokemonInfo(*row) for row in FALLBACK_POKEMON_DATA]
 
 
-def groups_of(name, pokemon=None):
-    return pokemon_groups(Regulation(name, pokemon=pokemon), POKEMONS)
+def groups_of(name, pokemon=None, banned=None):
+    return pokemon_groups(Regulation(name, pokemon=pokemon, banned=banned), POKEMONS)
 
 
 def test_mega_lists_only_mega_evolutions():
@@ -82,3 +83,30 @@ def test_parse_empty_means_no_list():
 def test_format_round_trips_through_parse():
     names = DEFAULT_POKEMON_LISTS["ピンク縛り"]
     assert parse_pokemon_names(format_pokemon_names(names)) == names
+
+
+def test_balance_lists_all_rounders():
+    [(label, names)] = groups_of("バランス統一")
+    assert label == "バランス型"
+    assert "ルカリオ" in names and "カイリキー" in names
+    assert "ピカチュウ" not in names
+
+
+def test_new_rules_without_lists_show_nothing():
+    assert groups_of("バースト火力なし縛り") == []
+    assert groups_of("フリースタイル(推しポケモン)") == []
+    assert groups_of("ブリンク持ちかつユナイト技以外必中禁止縛り(ADCも含む)") == []
+
+
+def test_banned_list_is_added_last():
+    groups = groups_of("バランス統一", banned=["Lucario"])
+    assert groups[-1] == (BANNED_LABEL, ["ルカリオ"])
+    assert groups_of("フリースタイル(推しポケモン)", banned=["Absol"]) == [
+        (BANNED_LABEL, ["アブソル"])
+    ]
+
+
+def test_describe_includes_banned():
+    regulation = Regulation("バランス統一", banned=["Absol", "Urshifu"])
+    assert describe_pokemon_rule(regulation) == "ポケモンはロールで自動・禁止 2 体"
+    assert describe_pokemon_rule(Regulation("x", banned=["Absol"])) == "禁止 1 体"

@@ -15,6 +15,7 @@ from src.event_roulette import (
 from src.event_store import EventStore
 from src.pokemons import get_pokemon_data
 from src.regulation_pokemon import (
+    BANNED_LABEL,
     describe_pokemon_rule,
     format_pokemon_names,
     parse_pokemon_names,
@@ -112,7 +113,7 @@ def make_board_embed(state, highlight=None, groups=()):
         )
         for label, names in groups:
             embed.add_field(
-                name=f"🧩 {label}({len(names)} 体)",
+                name=f"{'🚫' if label == BANNED_LABEL else '🧩'} {label}({len(names)} 体)",
                 value=join_within_limit(names),
                 inline=False,
             )
@@ -275,11 +276,13 @@ class RegulationAddModal(discord.ui.Modal, title="レギュレーションを追
 
 
 class PokemonListModal(discord.ui.Modal, title="使えるポケモンを指定"):
-    def __init__(self, cog, index, name, current):
-        super().__init__()
+    # banned が真なら、使えないポケモン(禁止)の一覧を編集する
+    def __init__(self, cog, index, name, current, banned=False):
+        super().__init__(title="禁止ポケモンを指定" if banned else "使えるポケモンを指定")
         self.cog = cog
         self.index = index
         self.regulation_name = name
+        self.banned = banned
         self.names_input = discord.ui.TextInput(
             label="ポケモン名(「、」区切り。空にすると指定なし)",
             style=discord.TextStyle.paragraph,
@@ -291,7 +294,7 @@ class PokemonListModal(discord.ui.Modal, title="使えるポケモンを指定")
 
     async def on_submit(self, interaction):
         await self.cog.set_regulation_pokemon(
-            interaction, self.index, self.regulation_name, self.names_input.value
+            interaction, self.index, self.regulation_name, self.names_input.value, self.banned
         )
 
 
@@ -324,6 +327,10 @@ class RegulationEditView(discord.ui.View):
     @discord.ui.button(label="ポケモン指定", style=discord.ButtonStyle.primary, row=1)
     async def pokemon(self, interaction, button):
         await self.cog.open_pokemon_editor(interaction, self)
+
+    @discord.ui.button(label="禁止ポケモン指定", style=discord.ButtonStyle.danger, row=2)
+    async def banned(self, interaction, button):
+        await self.cog.open_pokemon_editor(interaction, self, banned=True)
 
     @discord.ui.button(label="初期の案に戻す", style=discord.ButtonStyle.secondary, row=2)
     async def reset(self, interaction, button):
@@ -498,7 +505,7 @@ class EventCog(commands.Cog):
             content=f"「{' '.join(name.split())}」を追加しました。", embed=embed, view=view
         )
 
-    async def open_pokemon_editor(self, interaction, view):
+    async def open_pokemon_editor(self, interaction, view, banned=False):
         target = view.selected_regulation()
         if target is None:
             await interaction.response.send_message(
@@ -506,10 +513,13 @@ class EventCog(commands.Cog):
             )
             return
         index, name = target
-        current = format_pokemon_names(view.regulations[index].pokemon or [])
-        await interaction.response.send_modal(PokemonListModal(self, index, name, current))
+        regulation = view.regulations[index]
+        current = format_pokemon_names((regulation.banned if banned else regulation.pokemon) or [])
+        await interaction.response.send_modal(
+            PokemonListModal(self, index, name, current, banned)
+        )
 
-    async def set_regulation_pokemon(self, interaction, index, name, text):
+    async def set_regulation_pokemon(self, interaction, index, name, text, banned=False):
         guild_id = interaction.guild_id
         # 初回はポケモン一覧の取得に時間がかかり得るので、3 秒制限の前に応答を保留する
         await interaction.response.defer()
@@ -517,14 +527,18 @@ class EventCog(commands.Cog):
             # 新しく参戦したポケモンも英語名なら受け付けられるよう、取得済みの一覧も渡す
             known = [p.name for p in await get_pokemon_data()]
             pokemon = parse_pokemon_names(text, known)
-            self.store.set_pokemon(guild_id, index, name, pokemon)
+            if banned:
+                self.store.set_banned(guild_id, index, name, pokemon)
+            else:
+                self.store.set_pokemon(guild_id, index, name, pokemon)
         except EventError as e:
             await interaction.followup.send(str(e), ephemeral=True)
             return
+        kind = "禁止ポケモン" if banned else "使えるポケモン"
         if pokemon:
-            content = f"「{name}」で使えるポケモンを {len(pokemon)} 体にしました。"
+            content = f"「{name}」の{kind}を {len(pokemon)} 体にしました。"
         else:
-            content = f"「{name}」のポケモン指定を外しました。"
+            content = f"「{name}」の{kind}の指定を外しました。"
         embed, new_view = self.regulation_message(guild_id)
         await interaction.edit_original_response(content=content, embed=embed, view=new_view)
 

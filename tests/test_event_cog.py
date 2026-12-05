@@ -233,3 +233,43 @@ def test_set_regulation_pokemon_saves_and_refreshes(monkeypatch):
         assert cog.store.load_regulations(1)[index].pokemon == ["Blissey", "Mew"]
 
     asyncio.run(scenario())
+
+
+def test_set_banned_pokemon_saves_separately(monkeypatch):
+    async def scenario():
+        monkeypatch.setattr(event_module, "get_pokemon_data", fallback_pokemon_data)
+        cog = make_cog()
+        interaction = make_interaction(1)
+        interaction.edit_original_response = AsyncMock()
+        name = "ブリンク持ちかつユナイト技以外必中禁止縛り(ADCも含む)"
+        index = [r.name for r in cog.store.load_regulations(1)].index(name)
+        await cog.set_regulation_pokemon(interaction, index, name, "アブソル、ウーラオス", banned=True)
+        regulation = cog.store.load_regulations(1)[index]
+        assert regulation.banned == ["Absol", "Urshifu"]
+        assert regulation.pokemon is None
+        assert "禁止ポケモン" in interaction.edit_original_response.call_args.kwargs["content"]
+
+    asyncio.run(scenario())
+
+
+def test_board_marks_banned_group():
+    async def scenario():
+        state = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("x", banned=["Absol"])])
+        state.pick(state.current_picker().user_id, 1)
+        state.spin()
+        embed = event_module.make_board_embed(
+            state, highlight=1, groups=[("禁止ポケモン", ["アブソル"])]
+        )
+        assert any(f.name.startswith("🚫 禁止ポケモン") for f in embed.fields)
+
+    asyncio.run(scenario())
+
+
+def test_editor_fits_discord_rows():
+    async def scenario():
+        cog = make_cog()
+        embed, view = cog.regulation_message(1)
+        assert rows_fit(view)
+        assert len(embed.description) <= 4096
+
+    asyncio.run(scenario())

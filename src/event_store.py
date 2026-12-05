@@ -5,6 +5,7 @@ import sqlite3
 from src.regulation_pokemon import DEFAULT_POKEMON_LISTS
 from src.event_roulette import (
     DEFAULT_REGULATIONS,
+    FIRST_DEFAULT_COUNT,
     MAX_REGULATION_NAME,
     MAX_REGULATIONS,
     EventError,
@@ -14,6 +15,10 @@ from src.event_roulette import (
 
 def dump_pokemon(pokemon):
     return json.dumps(pokemon) if pokemon else None
+
+
+def load_pokemon(text):
+    return json.loads(text) if text else None
 
 
 # DB ファイルの既定パス。WORKDIR /app 前提で volume マウント先に載る相対パス
@@ -50,9 +55,20 @@ class EventStore:
             "guild_id INTEGER NOT NULL, "
             "name TEXT NOT NULL, "
             "draft INTEGER NOT NULL DEFAULT 0, "
-            "pokemon TEXT)"
+            "pokemon TEXT, "
+            "banned TEXT)"
         )
         self._migrate_pokemon_column()
+        self._migrate_banned_column()
+        # サーバーごとに、どの初期案をもう入れたか。後から足した初期案を既存のサーバーにも
+        # 1 度だけ入れ、消した案が復活しないようにする
+        self.connection.execute(
+            "CREATE TABLE IF NOT EXISTS regulation_defaults ("
+            "guild_id INTEGER NOT NULL, "
+            "name TEXT NOT NULL, "
+            "PRIMARY KEY (guild_id, name))"
+        )
+        self._migrate_offered_defaults()
         # 進行中のイベントは、ボードを置いたテキストチャンネルに 1 つ
         self.connection.execute(
             "CREATE TABLE IF NOT EXISTS events ("
@@ -75,37 +91,69 @@ class EventStore:
                 (json.dumps(pokemon), name),
             )
 
+    def _migrate_banned_column(self):
+        columns = [row[1] for row in self.connection.execute("PRAGMA table_info(regulations)")]
+        if "banned" not in columns:
+            self.connection.execute("ALTER TABLE regulations ADD COLUMN banned TEXT")
+
+    # この表を作る前に初期案を入れたサーバーは、最初の版の初期案を入れ済みとして記録する
+    def _migrate_offered_defaults(self):
+        self.connection.execute(
+            "INSERT OR IGNORE INTO regulation_defaults (guild_id, name) "
+            "SELECT g.guild_id, d.name FROM regulation_guilds g, "
+            "(SELECT ? AS name" + " UNION ALL SELECT ?" * (FIRST_DEFAULT_COUNT - 1) + ") d "
+            "WHERE NOT EXISTS (SELECT 1 FROM regulation_defaults r WHERE r.guild_id = g.guild_id)",
+            DEFAULT_REGULATIONS[:FIRST_DEFAULT_COUNT],
+        )
+
     # ---- レギュレーション一覧 ----
 
+    # まだ入れていない初期案を入れる。新しいサーバーなら全部、既存のサーバーなら後から足した案だけ
     def _seed_if_new(self, guild_id):
-        row = self.connection.execute(
-            "SELECT 1 FROM regulation_guilds WHERE guild_id = ?", (guild_id,)
-        ).fetchone()
-        if row is not None:
+        offered = {
+            row[0]
+            for row in self.connection.execute(
+                "SELECT name FROM regulation_defaults WHERE guild_id = ?", (guild_id,)
+            )
+        }
+        pending = [name for name in DEFAULT_REGULATIONS if name not in offered]
+        if not pending:
             return
+        existing = {
+            row[0]
+            for row in self.connection.execute(
+                "SELECT name FROM regulations WHERE guild_id = ?", (guild_id,)
+            )
+        }
         self.connection.execute(
-            "INSERT INTO regulation_guilds (guild_id) VALUES (?)", (guild_id,)
+            "INSERT OR IGNORE INTO regulation_guilds (guild_id) VALUES (?)", (guild_id,)
         )
         self.connection.executemany(
             "INSERT INTO regulations (guild_id, name, draft, pokemon) VALUES (?, ?, 0, ?)",
             [
                 (guild_id, name, dump_pokemon(DEFAULT_POKEMON_LISTS.get(name)))
-                for name in DEFAULT_REGULATIONS
+                for name in pending
+                if name not in existing  # 手で同じ名前を足していたら二重にしない
             ],
+        )
+        self.connection.executemany(
+            "INSERT INTO regulation_defaults (guild_id, name) VALUES (?, ?)",
+            [(guild_id, name) for name in pending],
         )
         self.connection.commit()
 
     def _rows(self, guild_id):
         self._seed_if_new(guild_id)
         return self.connection.execute(
-            "SELECT id, name, draft, pokemon FROM regulations WHERE guild_id = ? ORDER BY id",
+            "SELECT id, name, draft, pokemon, banned FROM regulations "
+            "WHERE guild_id = ? ORDER BY id",
             (guild_id,),
         ).fetchall()
 
     def load_regulations(self, guild_id):
         return [
-            Regulation(name, bool(draft), json.loads(pokemon) if pokemon else None)
-            for _, name, draft, pokemon in self._rows(guild_id)
+            Regulation(name, bool(draft), load_pokemon(pokemon), load_pokemon(banned))
+            for _, name, draft, pokemon, banned in self._rows(guild_id)
         ]
 
     def add_regulation(self, guild_id, name):
@@ -152,10 +200,21 @@ class EventStore:
         )
         self.connection.commit()
 
+    # 使えないポケモンを英語名の並びで指定する。空なら禁止を外す
+    def set_banned(self, guild_id, index, name, banned):
+        row_id = self._row_id(guild_id, index, name)
+        self.connection.execute(
+            "UPDATE regulations SET banned = ? WHERE id = ?", (dump_pokemon(banned), row_id)
+        )
+        self.connection.commit()
+
     def reset_regulations(self, guild_id):
         self.connection.execute("DELETE FROM regulations WHERE guild_id = ?", (guild_id,))
         self.connection.execute(
             "DELETE FROM regulation_guilds WHERE guild_id = ?", (guild_id,)
+        )
+        self.connection.execute(
+            "DELETE FROM regulation_defaults WHERE guild_id = ?", (guild_id,)
         )
         self.connection.commit()
         self._seed_if_new(guild_id)

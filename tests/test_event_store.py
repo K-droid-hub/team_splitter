@@ -2,7 +2,13 @@ import sqlite3
 
 import pytest
 
-from src.event_roulette import DEFAULT_REGULATIONS, MAX_REGULATIONS, EventError, new_event
+from src.event_roulette import (
+    DEFAULT_REGULATIONS,
+    FIRST_DEFAULT_COUNT,
+    MAX_REGULATIONS,
+    EventError,
+    new_event,
+)
 from src.event_store import EventStore
 from src.regulation_pokemon import DEFAULT_POKEMON_LISTS
 
@@ -131,3 +137,54 @@ def test_old_database_gets_pokemon_column(tmp_path):
     assert regulations[1].pokemon is None
     # 2 回目の起動で二重に足そうとしないこと
     assert EventStore(db_path=path).load_regulations(1) == regulations
+
+
+def make_first_version_db(path, names):
+    # 初期案の記録表やポケモン指定の列を足す前の DB を作る
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE regulation_guilds (guild_id INTEGER PRIMARY KEY)")
+    connection.execute(
+        "CREATE TABLE regulations (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "guild_id INTEGER NOT NULL, name TEXT NOT NULL, draft INTEGER NOT NULL DEFAULT 0)"
+    )
+    connection.execute("INSERT INTO regulation_guilds VALUES (1)")
+    connection.executemany(
+        "INSERT INTO regulations (guild_id, name) VALUES (1, ?)", [(n,) for n in names]
+    )
+    connection.commit()
+    connection.close()
+
+
+def test_existing_guild_gets_only_new_defaults_once(tmp_path):
+    path = str(tmp_path / "event.db")
+    first = DEFAULT_REGULATIONS[:FIRST_DEFAULT_COUNT]
+    # 最初の版で「メガ縛り」を消していたサーバー
+    make_first_version_db(path, [n for n in first if n != "メガ縛り"])
+
+    store = EventStore(db_path=path)
+    loaded = names(store)
+    # 後から足した初期案だけが末尾に入り、消した案は復活しないこと
+    assert loaded == [n for n in first if n != "メガ縛り"] + DEFAULT_REGULATIONS[FIRST_DEFAULT_COUNT:]
+
+    # 新しい案を消しても、次の起動で復活しないこと
+    store.delete_regulation(1, len(loaded) - 1, loaded[-1])
+    assert names(EventStore(db_path=path)) == loaded[:-1]
+
+
+def test_manually_added_default_is_not_duplicated(tmp_path):
+    path = str(tmp_path / "event.db")
+    first = DEFAULT_REGULATIONS[:FIRST_DEFAULT_COUNT]
+    make_first_version_db(path, first + ["バランス統一"])
+    loaded = names(EventStore(db_path=path))
+    assert loaded.count("バランス統一") == 1
+
+
+def test_set_banned_and_clear():
+    store = make_store()
+    name = "ブリンク持ちかつユナイト技以外必中禁止縛り(ADCも含む)"
+    index = DEFAULT_REGULATIONS.index(name)
+    assert store.load_regulations(1)[index].banned is None
+    store.set_banned(1, index, name, ["Absol", "Urshifu"])
+    assert store.load_regulations(1)[index].banned == ["Absol", "Urshifu"]
+    store.set_banned(1, index, name, [])
+    assert store.load_regulations(1)[index].banned is None

@@ -32,6 +32,9 @@ ROLE_RULES = {
     "サポ4編成": [
         ("サポート型(4体)", lambda p: p.role == "Supporter"),
     ],
+    "バランス統一": [
+        ("バランス型", lambda p: p.role == "All-Rounder"),
+    ],
     "2タンク3メイジ": [
         ("タンク = ディフェンス型(2体)", lambda p: p.role == "Defender"),
         (
@@ -41,30 +44,37 @@ ROLE_RULES = {
     ],
 }
 
+BANNED_LABEL = "禁止ポケモン"
+
 # 名前の区切りとして受け付ける文字。スマホで打ちやすいよう、読点・カンマ・空白・中黒・改行を許す
 SEPARATORS = re.compile(r"[、,，・/\s]+")
 
 
-# [(見出し, [日本語名, ...]), ...] を返す。ポケモンの制限が無いレギュレーションは空
+# [(見出し, [日本語名, ...]), ...] を返す。ポケモンの制限が無いレギュレーションは空。
+# 禁止の一覧は最後に BANNED_LABEL の見出しで足す
 def pokemon_groups(regulation, pokemons):
     if regulation.pokemon:
-        return [("使えるポケモン", [to_japanese_name(n) for n in regulation.pokemon])]
-    rules = ROLE_RULES.get(regulation.name)
-    if not rules:
-        return []
-    return [
-        (label, [p.japanese_name for p in pokemons if condition(p)])
-        for label, condition in rules
-    ]
+        groups = [("使えるポケモン", [to_japanese_name(n) for n in regulation.pokemon])]
+    else:
+        groups = [
+            (label, [p.japanese_name for p in pokemons if condition(p)])
+            for label, condition in ROLE_RULES.get(regulation.name, [])
+        ]
+    if regulation.banned:
+        groups.append((BANNED_LABEL, [to_japanese_name(n) for n in regulation.banned]))
+    return groups
 
 
 # 編集画面に出す短い説明
 def describe_pokemon_rule(regulation):
+    parts = []
     if regulation.pokemon:
-        return f"ポケモン {len(regulation.pokemon)} 体を指定"
-    if regulation.name in ROLE_RULES:
-        return "ポケモンはロールで自動"
-    return None
+        parts.append(f"ポケモン {len(regulation.pokemon)} 体を指定")
+    elif regulation.name in ROLE_RULES:
+        parts.append("ポケモンはロールで自動")
+    if regulation.banned:
+        parts.append(f"禁止 {len(regulation.banned)} 体")
+    return "・".join(parts) or None
 
 
 def format_pokemon_names(names):
