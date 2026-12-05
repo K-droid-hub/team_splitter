@@ -68,6 +68,10 @@ DEFAULT_POKEMON_LISTS = {
         "Slowbro",
         "Tinkaton",
         "Mr. Mime",
+        "Mega Mewtwo X",
+        "Mega Mewtwo Y",
+        "Espeon",
+        "Hoopa",
     ],
 }
 
