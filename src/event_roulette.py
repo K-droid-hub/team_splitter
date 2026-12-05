@@ -1,19 +1,15 @@
 """イベント用のレギュレーションルーレット。discord に依存しない進行ロジック。
 
 流れ:
-1. レギュレーション一覧に番号を振る。番号は「レギュレーション一覧」の表示と同じ
-2. 番号を PICK_COUNT 個選び、ルーレットに入れる。押すのは各チームの代表者だが、
-   誰が押すかはその場で決めてもらい、bot では管理しない
-3. 試合ごとにルーレットを回す。重複ありの抽選なので、同じルールが続くこともある
+- 試合ごとに、レギュレーション一覧の全部から 1 つを抽選する(完全ランダム)
+- 重複ありの抽選なので、同じルールが続くこともある
 """
 
 import dataclasses
 import random
 
 TOTAL_MATCHES = 6  # 勝敗に関わらず全 6 戦
-PICK_COUNT = 8  # 代表者が選ぶ番号の数
 MAP_NAME = "カイオーガ"
-MAX_REGULATIONS = 20  # 番号ボタンを 4 行 × 5 個に収めるための上限
 
 # レギュレーションの一覧。Discord からは編集できず、変えるときはここを直す
 DEFAULT_REGULATIONS = [
@@ -83,42 +79,20 @@ class Regulation:
 class EventState:
     # 並び順がそのまま番号(1 始まり)。レギュレーション一覧と同じ並び
     regulations: list
-    picked: list = dataclasses.field(default_factory=list)  # 選ばれた番号を選んだ順に
     results: list = dataclasses.field(default_factory=list)  # 各試合で出た番号
 
     @property
-    def pick_target(self):
-        # 一覧が PICK_COUNT より少ないときは全部を入れる
-        return min(PICK_COUNT, len(self.regulations))
-
-    @property
     def phase(self):
-        if len(self.picked) < self.pick_target:
-            return "pick"
-        if len(self.results) < TOTAL_MATCHES:
-            return "spin"
-        return "done"
+        return "spin" if len(self.results) < TOTAL_MATCHES else "done"
 
     def regulation(self, number):
         return self.regulations[number - 1]
 
-    def pick(self, number):
-        if self.phase != "pick":
-            raise EventError("番号選びは終わっています。")
-        if not 1 <= number <= len(self.regulations):
-            raise EventError("その番号はありません。")
-        if number in self.picked:
-            raise EventError("その番号は選ばれています。")
-        self.picked.append(number)
-        return self.regulation(number)
-
-    # 選ばれた番号から 1 つ引く。引いたものも戻す(重複あり)ので偏りはご愛嬌
+    # 毎試合、一覧の全部から 1 つ引く。重複ありなので偏りはご愛嬌
     def spin(self, rng=random):
-        if self.phase == "pick":
-            raise EventError(f"先に番号を {self.pick_target} つ選び切ってください。")
         if self.phase == "done":
             raise EventError(f"全{TOTAL_MATCHES}戦の抽選は終わっています。")
-        number = rng.choice(self.picked)
+        number = rng.randint(1, len(self.regulations))
         self.results.append(number)
         return number
 
@@ -127,10 +101,9 @@ class EventState:
 
     @classmethod
     def from_dict(cls, data):
-        # 代表者を抽選していた以前の版の保存データ(representatives)は読み捨てる
+        # 以前の版の保存データにある representatives・picked は読み捨てる
         return cls(
             regulations=[Regulation(**r) for r in data["regulations"]],
-            picked=list(data["picked"]),
             results=list(data["results"]),
         )
 

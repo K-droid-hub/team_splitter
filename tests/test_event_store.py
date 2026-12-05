@@ -6,7 +6,7 @@ from src.regulation_pokemon import load_regulations
 def test_event_round_trip():
     store = EventStore(db_path=":memory:")
     state = new_event(load_regulations())
-    state.pick(4)
+    state.spin()
     store.save_event(1, 100, 555, state)
     assert store.load_event(100) == (555, state)
     # ボードを置き直したら message_id を上書きすること

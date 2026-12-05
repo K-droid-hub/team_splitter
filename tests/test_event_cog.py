@@ -44,7 +44,8 @@ def start(cog, message_id=555):
 def rows_fit(view):
     per_row = {}
     for item in view.children:
-        per_row[item.row] = per_row.get(item.row, 0) + 1
+        row = item.row or 0
+        per_row[row] = per_row.get(row, 0) + 1
     return max(per_row) <= 4 and all(count <= 5 for count in per_row.values())
 
 
@@ -53,25 +54,7 @@ def test_routing_view_covers_all_custom_ids():
         view = BoardView(make_cog())
         ids = [item.custom_id for item in view.children]
         assert len(ids) == len(set(ids))
-        assert "event:spin" in ids and "event:num:20" in ids
-        assert rows_fit(view)
-
-    asyncio.run(scenario())
-
-
-def test_board_view_hides_unpicked_numbers():
-    async def scenario():
-        cog = make_cog()
-        state = start(cog)
-        state.pick(2)
-        view = BoardView(cog, state)
-        labels = {item.custom_id: item.label for item in view.children}
-        # 選ばれた番号だけ中身を明かし、他は番号だけ
-        assert labels["event:num:2"] == f"2 {state.regulation(2).name}"
-        assert labels["event:num:1"] == "1"
-        # 番号選びの間はルーレットを回せない
-        spin = next(i for i in view.children if i.custom_id == "event:spin")
-        assert spin.disabled
+        assert ids == ["event:spin"]
         assert rows_fit(view)
 
     asyncio.run(scenario())
@@ -85,20 +68,8 @@ def test_start_posts_board_and_saves_state():
         await cog.start_event(interaction)
         message_id, state = cog.store.load_event(100)
         assert message_id == 777
-        assert state.picked == []
+        assert state.results == []
         assert isinstance(interaction.channel.send.call_args.kwargs["view"], BoardView)
-
-    asyncio.run(scenario())
-
-
-def test_stale_board_is_rejected():
-    async def scenario():
-        cog = make_cog()
-        start(cog, message_id=555)
-        interaction = make_interaction(1, message_id=111)
-        await cog.handle_pick(interaction, 1)
-        assert "終了したイベント" in interaction.response.send_message.call_args.args[0]
-        assert cog.store.load_event(100)[1].picked == []
 
     asyncio.run(scenario())
 
@@ -109,8 +80,6 @@ def test_spin_reposts_board_and_records_result(monkeypatch):
         monkeypatch.setattr(event_module, "get_pokemon_data", fallback_pokemon_data)
         cog = make_cog()
         state = start(cog)
-        while state.phase == "pick":
-            state.pick(len(state.picked) + 1)
         cog.store.save_event(1, 100, 555, state)
 
         interaction = make_interaction(1)
@@ -123,7 +92,7 @@ def test_spin_reposts_board_and_records_result(monkeypatch):
         interaction.message.delete.assert_awaited_once()
         message_id, saved = cog.store.load_event(100)
         assert message_id == 888
-        assert len(saved.results) == 1 and saved.results[0] in saved.picked
+        assert len(saved.results) == 1
         # 最後の書き換えでボタンを戻すこと
         assert isinstance(spinning.edit.call_args.kwargs["view"], BoardView)
 
@@ -134,8 +103,6 @@ def test_spin_after_all_matches_is_refused():
     async def scenario():
         cog = make_cog()
         state = start(cog)
-        while state.phase == "pick":
-            state.pick(len(state.picked) + 1)
         for _ in range(TOTAL_MATCHES):
             state.spin()
         cog.store.save_event(1, 100, 555, state)
@@ -152,7 +119,6 @@ def test_spin_result_shows_usable_pokemon(monkeypatch):
         monkeypatch.setattr(event_module, "get_pokemon_data", fallback_pokemon_data)
         cog = make_cog()
         state = new_event([Regulation("2タンク3メイジ")])
-        state.pick(1)
         cog.store.save_event(1, 100, 555, state)
 
         interaction = make_interaction(1)
@@ -183,7 +149,6 @@ def test_join_within_limit_truncates_with_count():
 def test_board_marks_banned_group():
     async def scenario():
         state = new_event([Regulation("x", banned=["Absol"])])
-        state.pick(1)
         state.spin()
         embed = event_module.make_board_embed(
             state, highlight=1, groups=[("禁止ポケモン", ["アブソル"])]
@@ -197,14 +162,12 @@ def test_board_marks_banned_group():
 def test_board_shows_navi_only_with_note():
     async def scenario():
         state = new_event([Regulation("3速度縛り")])
-        state.pick(1)
         state.spin()
         fields = {f.name: f.value for f in event_module.make_board_embed(state, highlight=1).fields}
         # 説明が無いルールにはナビを出さない
         assert "🧭 ナビ" not in fields
 
         noted = new_event([Regulation("サポ4編成", note="4 人サポ")])
-        noted.pick(1)
         noted.spin()
         embed = event_module.make_board_embed(
             noted, highlight=1, groups=[("サポート型(4体)", ["ハピナス"])]

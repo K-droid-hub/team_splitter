@@ -1,4 +1,4 @@
-from src.event_roulette import DEFAULT_REGULATIONS, MAX_REGULATIONS, Regulation
+from src.event_roulette import DEFAULT_REGULATIONS, Regulation
 from src.pokemons import FALLBACK_POKEMON_DATA, PokemonInfo
 from src.regulation_pokemon import (
     BANNED_LABEL,
@@ -105,7 +105,6 @@ def test_role_lists_drop_megas_with_base_form():
 def test_load_regulations_matches_code():
     regulations = load_regulations()
     assert [r.name for r in regulations] == DEFAULT_REGULATIONS
-    assert len(regulations) <= MAX_REGULATIONS
     by_name = {r.name: r for r in regulations}
     assert by_name["ピンク縛り"].pokemon == DEFAULT_POKEMON_LISTS["ピンク縛り"]
     assert "こだわりスカーフ" in by_name["移動速度アップ持ち物縛り"].note

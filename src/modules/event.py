@@ -6,7 +6,6 @@ from discord.ext import commands
 
 from src.event_roulette import (
     MAP_NAME,
-    MAX_REGULATIONS,
     TOTAL_MATCHES,
     EventError,
     new_event,
@@ -17,7 +16,6 @@ from src.regulation_pokemon import BANNED_LABEL, load_regulations, pokemon_group
 
 SPIN_FRAMES = 4  # ルーレットの演出でメッセージを書き換える回数
 SPIN_INTERVAL = 0.8  # 書き換えの間隔(秒)。Discord の編集レート制限(5 回 / 5 秒)に収める
-NUMBERS_PER_ROW = 5
 EMBED_FIELD_LIMIT = 1024  # Discord の埋め込みフィールド 1 つあたりの文字数上限
 
 
@@ -25,7 +23,7 @@ EMBED_FIELD_LIMIT = 1024  # Discord の埋め込みフィールド 1 つあた�
 
 def describe_rules():
     return (
-        f"・各チームから代表者を 1 名(番号を押す人。その場で決める)\n"
+        f"・試合ごとに、レギュレーション一覧の全部から完全ランダムで抽選\n"
         f"・勝敗に関わらず全 {TOTAL_MATCHES} 戦\n"
         f"・マップは基本「{MAP_NAME}」\n"
         f"・基本はブラインド(ドラフト指定のルールのみドラフトピック)"
@@ -33,11 +31,6 @@ def describe_rules():
 
 
 def describe_status(state):
-    if state.phase == "pick":
-        return (
-            f"🔢 番号選び({len(state.picked)}/{state.pick_target})\n"
-            "代表者が下の番号を押してください(番号はレギュレーション一覧と同じ)。"
-        )
     if state.phase == "spin":
         return (
             f"🎰 第{len(state.results) + 1}戦のルーレットを回してください"
@@ -57,15 +50,6 @@ def describe_results(state):
         else:
             lines.append(f"第{match + 1}戦: -")
     return "\n".join(lines)
-
-
-def describe_roulette(state):
-    lines = []
-    for order, number in enumerate(state.picked, start=1):
-        regulation = state.regulation(number)
-        mark = "【ドラフト】" if regulation.draft else ""
-        lines.append(f"{order}. {number}番 {regulation.name}{mark}")
-    return "\n".join(lines) or "まだありません"
 
 
 # 使えるポケモンの一覧を 1 フィールドに収める。溢れたら末尾を省いて件数を添える
@@ -107,11 +91,6 @@ def make_board_embed(state, highlight=None, groups=()):
                 inline=False,
             )
     embed.add_field(name="進行", value=describe_status(state), inline=False)
-    embed.add_field(
-        name=f"ルーレットの中身({len(state.picked)}/{state.pick_target})",
-        value=describe_roulette(state),
-        inline=False,
-    )
     embed.add_field(name="試合結果", value=describe_results(state), inline=False)
     return embed
 
@@ -128,21 +107,6 @@ def make_spinning_embed(state, name):
 # custom_id を固定し、再起動後も同じボタンを受け付けられるようにする。
 # 押されたボタンがどのイベントのものかは、チャンネルに保存した状態から引く
 
-class NumberButton(discord.ui.Button):
-    def __init__(self, number, label, style, disabled):
-        super().__init__(
-            label=label,
-            style=style,
-            disabled=disabled,
-            custom_id=f"event:num:{number}",
-            row=(number - 1) // NUMBERS_PER_ROW,
-        )
-        self.number = number
-
-    async def callback(self, interaction):
-        await self.view.cog.handle_pick(interaction, self.number)
-
-
 class SpinButton(discord.ui.Button):
     def __init__(self, label, disabled):
         super().__init__(
@@ -150,7 +114,6 @@ class SpinButton(discord.ui.Button):
             style=discord.ButtonStyle.success,
             disabled=disabled,
             custom_id="event:spin",
-            row=4,
         )
 
     async def callback(self, interaction):
@@ -158,38 +121,16 @@ class SpinButton(discord.ui.Button):
 
 
 class BoardView(discord.ui.View):
+    # state を渡さないときは、再起動後のボタン受け付け用(custom_id だけ合っていればよい)
     def __init__(self, cog, state=None):
         super().__init__(timeout=None)
         self.cog = cog
         if state is None:
-            # 再起動後のボタン受け付け用。押せる可能性のある custom_id を全部並べる
-            for number in range(1, MAX_REGULATIONS + 1):
-                self.add_item(
-                    NumberButton(number, str(number), discord.ButtonStyle.secondary, False)
-                )
             self.add_item(SpinButton("ルーレットを回す", False))
-            return
-        picking = state.phase == "pick"
-        for number in range(1, len(state.regulations) + 1):
-            regulation = state.regulation(number)
-            if number in state.picked:
-                # 選ばれた番号は中身を明かす
-                label = f"{number} {regulation.name}"
-                style = discord.ButtonStyle.success
-            elif picking:
-                label = str(number)
-                style = discord.ButtonStyle.primary
-            else:
-                # 番号選びが終わったら、外れた番号の中身も明かす
-                label = f"{number} {regulation.name}(外れ)"
-                style = discord.ButtonStyle.secondary
-            self.add_item(NumberButton(number, label, style, disabled=not picking))
-        if state.phase == "done":
+        elif state.phase == "done":
             self.add_item(SpinButton("全試合の抽選が終わりました", True))
         else:
-            self.add_item(
-                SpinButton(f"第{len(state.results) + 1}戦のルーレットを回す", picking)
-            )
+            self.add_item(SpinButton(f"第{len(state.results) + 1}戦のルーレットを回す", False))
 
 
 # ---- イベントメニュー(パネルの「イベント」から開く、本人にだけ見える画面) ----
@@ -242,9 +183,7 @@ def make_rules_embed(regulations, pokemons):
             value=describe_regulation(regulation, pokemons),
             inline=False,
         )
-    embed.set_footer(
-        text="ここでの番号は、イベントのボードの番号と同じです。"
-    )
+    embed.set_footer(text="試合ごとに、この中から完全ランダムで 1 つを抽選します。")
     return embed
 
 
@@ -319,23 +258,6 @@ class EventCog(commands.Cog):
             return None
         return loaded[1]
 
-    async def handle_pick(self, interaction, number):
-        async with self.lock(interaction.channel_id):
-            state = await self.load_for_board(interaction)
-            if state is None:
-                return
-            try:
-                state.pick(number)
-            except EventError as e:
-                await interaction.response.send_message(str(e), ephemeral=True)
-                return
-            self.store.save_event(
-                interaction.guild_id, interaction.channel_id, interaction.message.id, state
-            )
-            await interaction.response.edit_message(
-                content=None, embed=make_board_embed(state), view=BoardView(self, state)
-            )
-
     async def handle_spin(self, interaction):
         channel = interaction.channel
         async with self.lock(channel.id):
@@ -355,7 +277,7 @@ class EventCog(commands.Cog):
                 await interaction.message.delete()
             except discord.HTTPException:
                 pass
-            names = [state.regulation(n).name for n in state.picked]
+            names = [r.name for r in state.regulations]
             message = await channel.send(
                 embed=make_spinning_embed(state, self.rng.choice(names)), silent=True
             )

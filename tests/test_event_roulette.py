@@ -2,33 +2,11 @@ import random
 
 import pytest
 
-from src.event_roulette import (
-    PICK_COUNT,
-    TOTAL_MATCHES,
-    EventError,
-    EventState,
-    Regulation,
-    new_event,
-)
+from src.event_roulette import TOTAL_MATCHES, EventError, EventState, Regulation, new_event
 
 
-
-def make_regulations(count):
-    return [Regulation(f"ルール{i}", draft=(i == 0)) for i in range(count)]
-
-
-def make_event(count=9, seed=0):
-    return new_event(make_regulations(count))
-
-
-def test_new_event_keeps_list_numbers():
-    regulations = make_regulations(9)
-    state = new_event(regulations)
-    # 番号はレギュレーション一覧と同じ並びのままにすること
-    assert [r.name for r in state.regulations] == [r.name for r in regulations]
-    # 進行中の分は写しなので、元の一覧を書き換えても影響しないこと
-    regulations[0].name = "書き換え"
-    assert state.regulations[0].name == "ルール0"
+def make_event(count=19):
+    return new_event([Regulation(f"ルール{i}") for i in range(count)])
 
 
 def test_new_event_needs_regulations():
@@ -36,57 +14,21 @@ def test_new_event_needs_regulations():
         new_event([])
 
 
-def pick_all(state):
-    number = 1
-    while state.phase == "pick":
-        state.pick(number)
-        number += 1
-
-
-def test_pick_phase_ends_after_pick_count():
-    state = make_event(9)
-    pick_all(state)
-    assert len(state.picked) == PICK_COUNT
-    assert state.phase == "spin"
-    with pytest.raises(EventError):
-        state.pick(9)
-
-
-def test_small_list_uses_every_regulation():
-    state = make_event(5)
-    pick_all(state)
-    assert sorted(state.picked) == [1, 2, 3, 4, 5]
-
-
-def test_spin_requires_picks_then_draws_with_replacement():
-    state = make_event(9)
-    with pytest.raises(EventError):
-        state.spin()
-    pick_all(state)
-
-    class AlwaysFirst:
-        def choice(self, items):
-            return items[0]
-
-    # 重複ありなので、同じ番号が何度出てもよいこと
+def test_spin_draws_from_whole_list_for_six_matches():
+    state = make_event()
+    rng = random.Random(3)
     for _ in range(TOTAL_MATCHES):
-        assert state.spin(AlwaysFirst()) == state.picked[0]
+        assert 1 <= state.spin(rng) <= len(state.regulations)
     assert state.phase == "done"
     with pytest.raises(EventError):
         state.spin()
 
 
-def test_spin_only_draws_picked_numbers():
-    state = make_event(9)
-    pick_all(state)
-    rng = random.Random(5)
-    for _ in range(TOTAL_MATCHES):
-        assert state.spin(rng) in state.picked
-
-
-def test_round_trip_dict():
+def test_round_trip_dict_ignores_old_fields():
     state = make_event()
-    state.pick(2)
-    restored = EventState.from_dict(state.to_dict())
-    assert restored == state
-    assert restored.regulations[0].pick_style in ("ブラインド", "ドラフトピック")
+    state.spin(random.Random(1))
+    data = state.to_dict()
+    assert EventState.from_dict(data) == state
+    # 以前の版の保存データ(代表者・選んだ番号)が混じっていても読めること
+    data.update(representatives=[], picked=[1, 2])
+    assert EventState.from_dict(data) == state
