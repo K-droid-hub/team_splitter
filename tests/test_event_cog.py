@@ -8,7 +8,6 @@ from src.event_store import EventStore
 from src.modules.event import BoardView, EventCog
 from src.regulation_pokemon import load_regulations
 
-TEAMS = [[(1, "アリス"), (2, "ボブ")], [(3, "キャロル"), (4, "デイブ")]]
 
 
 def make_cog():
@@ -37,7 +36,7 @@ def make_interaction(user_id, channel_id=100, guild_id=1, message_id=555):
 
 
 def start(cog, message_id=555):
-    state = new_event(TEAMS, {1, 2, 3, 4}, load_regulations())
+    state = new_event(load_regulations())
     cog.store.save_event(1, 100, message_id, state)
     return state
 
@@ -64,7 +63,7 @@ def test_board_view_hides_unpicked_numbers():
     async def scenario():
         cog = make_cog()
         state = start(cog)
-        state.pick(state.current_picker().user_id, 2)
+        state.pick(2)
         view = BoardView(cog, state)
         labels = {item.custom_id: item.label for item in view.children}
         # 選ばれた番号だけ中身を明かし、他は番号だけ
@@ -78,52 +77,16 @@ def test_board_view_hides_unpicked_numbers():
     asyncio.run(scenario())
 
 
-def test_start_requires_team_split():
-    async def scenario():
-        cog = make_cog()
-        cog.bot.split_team.last_teams = Mock(return_value=None)
-        interaction = make_interaction(1)
-        await cog.start_event(interaction)
-        message = interaction.response.send_message.call_args
-        assert "チーム数で分ける" in message.args[0]
-        assert message.kwargs["ephemeral"] is True
-
-    asyncio.run(scenario())
-
-
 def test_start_posts_board_and_saves_state():
     async def scenario():
         cog = make_cog()
-        cog.bot.split_team.last_teams = Mock(return_value=TEAMS)
         interaction = make_interaction(1)
-        interaction.user.voice.channel.members = [
-            Mock(id=i, bot=False) for i in (1, 2, 3, 4)
-        ]
         interaction.channel.send = AsyncMock(return_value=Mock(id=777))
         await cog.start_event(interaction)
         message_id, state = cog.store.load_event(100)
         assert message_id == 777
-        assert len(state.representatives) == 2
+        assert state.picked == []
         assert isinstance(interaction.channel.send.call_args.kwargs["view"], BoardView)
-
-    asyncio.run(scenario())
-
-
-def test_pick_rejects_other_users_and_accepts_picker():
-    async def scenario():
-        cog = make_cog()
-        state = start(cog)
-        picker = state.current_picker()
-        other = state.representatives[1]
-
-        wrong = make_interaction(other.user_id)
-        await cog.handle_pick(wrong, 1)
-        assert wrong.response.send_message.call_args.kwargs["ephemeral"] is True
-
-        right = make_interaction(picker.user_id)
-        await cog.handle_pick(right, 1)
-        right.response.edit_message.assert_awaited_once()
-        assert cog.store.load_event(100)[1].picked == [1]
 
     asyncio.run(scenario())
 
@@ -131,8 +94,8 @@ def test_pick_rejects_other_users_and_accepts_picker():
 def test_stale_board_is_rejected():
     async def scenario():
         cog = make_cog()
-        state = start(cog, message_id=555)
-        interaction = make_interaction(state.current_picker().user_id, message_id=111)
+        start(cog, message_id=555)
+        interaction = make_interaction(1, message_id=111)
         await cog.handle_pick(interaction, 1)
         assert "終了したイベント" in interaction.response.send_message.call_args.args[0]
         assert cog.store.load_event(100)[1].picked == []
@@ -147,7 +110,7 @@ def test_spin_reposts_board_and_records_result(monkeypatch):
         cog = make_cog()
         state = start(cog)
         while state.phase == "pick":
-            state.pick(state.current_picker().user_id, len(state.picked) + 1)
+            state.pick(len(state.picked) + 1)
         cog.store.save_event(1, 100, 555, state)
 
         interaction = make_interaction(1)
@@ -172,7 +135,7 @@ def test_spin_after_all_matches_is_refused():
         cog = make_cog()
         state = start(cog)
         while state.phase == "pick":
-            state.pick(state.current_picker().user_id, len(state.picked) + 1)
+            state.pick(len(state.picked) + 1)
         for _ in range(TOTAL_MATCHES):
             state.spin()
         cog.store.save_event(1, 100, 555, state)
@@ -188,8 +151,8 @@ def test_spin_result_shows_usable_pokemon(monkeypatch):
         monkeypatch.setattr(event_module, "SPIN_INTERVAL", 0)
         monkeypatch.setattr(event_module, "get_pokemon_data", fallback_pokemon_data)
         cog = make_cog()
-        state = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("2タンク3メイジ")])
-        state.pick(state.current_picker().user_id, 1)
+        state = new_event([Regulation("2タンク3メイジ")])
+        state.pick(1)
         cog.store.save_event(1, 100, 555, state)
 
         interaction = make_interaction(1)
@@ -219,8 +182,8 @@ def test_join_within_limit_truncates_with_count():
 
 def test_board_marks_banned_group():
     async def scenario():
-        state = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("x", banned=["Absol"])])
-        state.pick(state.current_picker().user_id, 1)
+        state = new_event([Regulation("x", banned=["Absol"])])
+        state.pick(1)
         state.spin()
         embed = event_module.make_board_embed(
             state, highlight=1, groups=[("禁止ポケモン", ["アブソル"])]
@@ -233,15 +196,15 @@ def test_board_marks_banned_group():
 
 def test_board_shows_navi_only_with_note():
     async def scenario():
-        state = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("3速度縛り")])
-        state.pick(state.current_picker().user_id, 1)
+        state = new_event([Regulation("3速度縛り")])
+        state.pick(1)
         state.spin()
         fields = {f.name: f.value for f in event_module.make_board_embed(state, highlight=1).fields}
         # 説明が無いルールにはナビを出さない
         assert "🧭 ナビ" not in fields
 
-        noted = new_event(TEAMS, {1, 2, 3, 4}, [Regulation("サポ4編成", note="4 人サポ")])
-        noted.pick(noted.current_picker().user_id, 1)
+        noted = new_event([Regulation("サポ4編成", note="4 人サポ")])
+        noted.pick(1)
         noted.spin()
         embed = event_module.make_board_embed(
             noted, highlight=1, groups=[("サポート型(4体)", ["ハピナス"])]

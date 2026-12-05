@@ -8,12 +8,9 @@ from src.event_roulette import (
     EventError,
     EventState,
     Regulation,
-    choose_representatives,
     new_event,
 )
 
-TEAMS = [[(1, "アリス"), (2, "ボブ")], [(3, "キャロル"), (4, "デイブ")]]
-PRESENT = {1, 2, 3, 4}
 
 
 def make_regulations(count):
@@ -21,28 +18,12 @@ def make_regulations(count):
 
 
 def make_event(count=9, seed=0):
-    return new_event(TEAMS, PRESENT, make_regulations(count), random.Random(seed))
-
-
-def test_representatives_one_per_team_from_present_members():
-    reps = choose_representatives(TEAMS, {2, 3}, random.Random(0))
-    # VC にいる人だけから、各チーム 1 人ずつ選ぶこと
-    assert [(r.team_index, r.user_id) for r in reps] == [(0, 2), (1, 3)]
-
-
-def test_representatives_need_two_teams():
-    with pytest.raises(EventError):
-        choose_representatives([TEAMS[0]], PRESENT)
-
-
-def test_representatives_fail_when_team_left_vc():
-    with pytest.raises(EventError, match="チーム2"):
-        choose_representatives(TEAMS, {1, 2})
+    return new_event(make_regulations(count))
 
 
 def test_new_event_keeps_list_numbers():
     regulations = make_regulations(9)
-    state = new_event(TEAMS, PRESENT, regulations, random.Random(1))
+    state = new_event(regulations)
     # 番号はレギュレーション一覧と同じ並びのままにすること
     assert [r.name for r in state.regulations] == [r.name for r in regulations]
     # 進行中の分は写しなので、元の一覧を書き換えても影響しないこと
@@ -52,31 +33,13 @@ def test_new_event_keeps_list_numbers():
 
 def test_new_event_needs_regulations():
     with pytest.raises(EventError):
-        new_event(TEAMS, PRESENT, [])
-
-
-def test_picks_alternate_between_representatives():
-    state = make_event()
-    first, second = state.representatives
-    assert state.current_picker() == first
-    state.pick(first.user_id, 3)
-    assert state.current_picker() == second
-    # 番でない人は押せないこと
-    with pytest.raises(EventError, match=second.name):
-        state.pick(first.user_id, 4)
-    # 選ばれた番号・無い番号は弾くこと
-    with pytest.raises(EventError):
-        state.pick(second.user_id, 3)
-    with pytest.raises(EventError):
-        state.pick(second.user_id, 10)
-    state.pick(second.user_id, 4)
-    assert state.picked == [3, 4]
+        new_event([])
 
 
 def pick_all(state):
     number = 1
     while state.phase == "pick":
-        state.pick(state.current_picker().user_id, number)
+        state.pick(number)
         number += 1
 
 
@@ -86,7 +49,7 @@ def test_pick_phase_ends_after_pick_count():
     assert len(state.picked) == PICK_COUNT
     assert state.phase == "spin"
     with pytest.raises(EventError):
-        state.pick(state.representatives[0].user_id, 9)
+        state.pick(9)
 
 
 def test_small_list_uses_every_regulation():
@@ -123,7 +86,7 @@ def test_spin_only_draws_picked_numbers():
 
 def test_round_trip_dict():
     state = make_event()
-    state.pick(state.current_picker().user_id, 2)
+    state.pick(2)
     restored = EventState.from_dict(state.to_dict())
     assert restored == state
     assert restored.regulations[0].pick_style in ("ブラインド", "ドラフトピック")

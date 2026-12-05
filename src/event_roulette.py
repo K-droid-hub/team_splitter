@@ -1,10 +1,10 @@
 """イベント用のレギュレーションルーレット。discord に依存しない進行ロジック。
 
 流れ:
-1. チーム分けの結果から、各チームの代表者を 1 人ずつ抽選する
-2. レギュレーション一覧に番号を振る。番号は「レギュレーション一覧」の表示と同じ
-3. 代表者が交互に番号を選び、PICK_COUNT 個をルーレットに入れる
-4. 試合ごとにルーレットを回す。重複ありの抽選なので、同じルールが続くこともある
+1. レギュレーション一覧に番号を振る。番号は「レギュレーション一覧」の表示と同じ
+2. 番号を PICK_COUNT 個選び、ルーレットに入れる。押すのは各チームの代表者だが、
+   誰が押すかはその場で決めてもらい、bot では管理しない
+3. 試合ごとにルーレットを回す。重複ありの抽選なので、同じルールが続くこともある
 """
 
 import dataclasses
@@ -80,15 +80,7 @@ class Regulation:
 
 
 @dataclasses.dataclass
-class Representative:
-    team_index: int  # 0 始まり。表示は「チーム1」から
-    user_id: int
-    name: str
-
-
-@dataclasses.dataclass
 class EventState:
-    representatives: list
     # 並び順がそのまま番号(1 始まり)。レギュレーション一覧と同じ並び
     regulations: list
     picked: list = dataclasses.field(default_factory=list)  # 選ばれた番号を選んだ順に
@@ -110,20 +102,9 @@ class EventState:
     def regulation(self, number):
         return self.regulations[number - 1]
 
-    # 番号選びは代表者の順に 1 つずつ。2 チームなら交互になる
-    def current_picker(self):
+    def pick(self, number):
         if self.phase != "pick":
-            return None
-        return self.representatives[len(self.picked) % len(self.representatives)]
-
-    def pick(self, user_id, number):
-        picker = self.current_picker()
-        if picker is None:
             raise EventError("番号選びは終わっています。")
-        if user_id != picker.user_id:
-            raise EventError(
-                f"今はチーム{picker.team_index + 1}代表の {picker.name} さんの番です。"
-            )
         if not 1 <= number <= len(self.regulations):
             raise EventError("その番号はありません。")
         if number in self.picked:
@@ -134,7 +115,7 @@ class EventState:
     # 選ばれた番号から 1 つ引く。引いたものも戻す(重複あり)ので偏りはご愛嬌
     def spin(self, rng=random):
         if self.phase == "pick":
-            raise EventError("先に代表者が番号を選び切ってください。")
+            raise EventError(f"先に番号を {self.pick_target} つ選び切ってください。")
         if self.phase == "done":
             raise EventError(f"全{TOTAL_MATCHES}戦の抽選は終わっています。")
         number = rng.choice(self.picked)
@@ -146,37 +127,16 @@ class EventState:
 
     @classmethod
     def from_dict(cls, data):
+        # 代表者を抽選していた以前の版の保存データ(representatives)は読み捨てる
         return cls(
-            representatives=[Representative(**r) for r in data["representatives"]],
             regulations=[Regulation(**r) for r in data["regulations"]],
             picked=list(data["picked"]),
             results=list(data["results"]),
         )
 
 
-# teams は [[(user_id, 表示名), ...], ...]。VC にいない人は代表者にしない
-def choose_representatives(teams, present_user_ids, rng=random):
-    if len(teams) < 2:
-        raise EventError(
-            "チームが 2 つ以上必要です。先に「チーム数で分ける」でチームを作ってください。"
-        )
-    representatives = []
-    for index, team in enumerate(teams):
-        candidates = [member for member in team if member[0] in present_user_ids]
-        if not candidates:
-            raise EventError(
-                f"チーム{index + 1}のメンバーがボイスチャンネルにいません。"
-                "チームを作り直してください。"
-            )
-        user_id, name = rng.choice(candidates)
-        representatives.append(Representative(index, user_id, name))
-    return representatives
-
-
-def new_event(teams, present_user_ids, regulations, rng=random):
+def new_event(regulations):
     if not regulations:
-        raise EventError("レギュレーションが 1 つもありません。先に追加してください。")
-    representatives = choose_representatives(teams, present_user_ids, rng)
+        raise EventError("レギュレーションが 1 つもありません。")
     # 一覧と番号を一致させるため並びは変えない。後で一覧を直しても進行中の分は変わらないよう写す
-    copied = [dataclasses.replace(r) for r in regulations]
-    return EventState(representatives=representatives, regulations=copied)
+    return EventState(regulations=[dataclasses.replace(r) for r in regulations])
